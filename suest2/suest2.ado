@@ -1,4 +1,4 @@
-*! version 1.4.0  19nov2026  | history: CHANGELOG-suest2.md (repo)
+*! version 1.4.1  20nov2026  | history: CHANGELOG-suest2.md (repo)
 program define suest2, sortpreserve eclass
     version 16
     *Stata 16 or later, including the version the caller sets
@@ -259,6 +259,8 @@ program define suest2, sortpreserve eclass
                     capture confirm matrix e(V_modelbased)
                     if !_rc  matrix s2omb`s2k' = e(V_modelbased)
                     if `s2wb`s2k''  ereturn matrix V_modelbased = s2wbV`s2k'
+                    suest2_glmunscale s2gV`s2k'
+                    local s2gs`s2k' = `s2gsc'
                     local s2_mbscaled 0
                     if `"`s2cvar'"' != ""  quietly suest2_vceconvert, clearclust
                     else                   quietly suest2_vceconvert
@@ -302,11 +304,13 @@ program define suest2, sortpreserve eclass
                     capture quietly estimates restore `nm'
                     local s2mbopt ""
                     if `s2wasmb`s2k'' == 1  local s2mbopt "mb(s2omb`s2k')"
+                    if `s2gs`s2k'' != 1  local s2mbopt "`s2mbopt' origv(s2gV`s2k')"
                     capture quietly suest2_vcerestore, vce(`"`s2ov`s2k''"') ///
                         vcetype(`"`s2ot`s2k''"') clustvar(`"`s2oc`s2k''"') ///
                         `s2mbopt'
                     capture quietly estimates drop `nm'
                     capture quietly estimates store `nm'
+                    capture matrix drop s2gV`s2k'
                 }
 
                 if `s2held' {
@@ -941,7 +945,7 @@ program define suest2, sortpreserve eclass
     * only thing holding them together and a comment is not a mechanism.
     * Enforced now in two places that can fail: stata_preflight.py E10 at
     * build time, gate 32 v1_1 PART 0 at run time.
-    ereturn local suest2_version "1.4.0"
+    ereturn local suest2_version "1.4.1"
     ereturn scalar suest2_svy = (`survey_path' != 0)
     ereturn scalar suest2_ivregress = `ivregress_path'
     ereturn scalar suest2_xtlogit_fe = `allxtlogitfe'
@@ -1259,7 +1263,7 @@ end
 // written as empty, which is what an OIM fit stores anyway.
 program define suest2_vcerestore, eclass
     version 16
-    syntax [, VCE(string) VCEType(string) CLUSTvar(string) MB(name)]
+    syntax [, VCE(string) VCEType(string) CLUSTvar(string) MB(name) ORIGV(name)]
     ereturn local vce      `"`vce'"'
     ereturn local vcetype  `"`vcetype'"'
     ereturn local clustvar `"`clustvar'"'
@@ -1271,6 +1275,39 @@ program define suest2_vcerestore, eclass
         capture confirm matrix `mb'
         if !_rc  ereturn matrix V_modelbased = `mb', copy
     }
+    if "`origv'" != "" {
+        capture confirm matrix `origv'
+        if !_rc  ereturn repost V = `origv'
+    }
+end
+
+// Scale a discrete-family glm applied to e(V) with scale(); its scores do not carry it
+program define suest2_glmscale, rclass
+    version 16
+    local s 1
+    if "`e(cmd)'" == "glm" & inlist("`e(varfunc)'", "glim_v2", "glim_v3", "glim_v6") & "`e(vce)'" == "oim" {
+        if regexm(`"`e(cmdline)'"', ",.*[ ,]sca(l|le)?[ ]*\(([^)]*)\)") {
+            local a = lower(strtrim(regexs(2)))
+            if "`a'" == "x2"  local s = e(dispers_p)
+            else if "`a'" == "dev"  local s = e(dispers)
+            else if real("`a'") < .  local s = real("`a'")
+        }
+    }
+    return scalar s = `s'
+end
+
+// Keep e(V) in matrix `keep' and post e(V) / scale (the bread the scores imply)
+program define suest2_glmunscale, eclass
+    version 16
+    args keep
+    quietly suest2_glmscale
+    local s = r(s)
+    c_local s2gsc `s'
+    if `s' == 1  exit
+    tempname V
+    matrix `keep' = e(V)
+    matrix `V' = e(V) / `s'
+    ereturn repost V = `V'
 end
 
 // Inspect the namelist and decide what, if anything, has to be converted.
@@ -1316,6 +1353,8 @@ program define suest2_vcescan, rclass
             }
         }
         if trim(`"`cv'"') != ""  local cvlist `"`cvlist' `cv'"'
+        quietly suest2_glmscale
+        if r(s) != 1  local needconv 1
     }
 
     // Every model must name the SAME cluster variable, or none may.  Mixing

@@ -1107,3 +1107,25 @@ The 36-suite regression passed 36 / 36 on Stata 19.5 (runner v2.11), and so did 
 rev88 battery, which covers rev87 too (v2.36, 93 gates; gates 95 and 96 as v1_4, 161 / 0 and 85 / 0,
 after v1_3 failed only its exact version pins); the help examples passed 232 / 0. Distribution-Date
 20261120.
+
+## suest2.ado 1.4.1 -- 20nov2026
+
+**`glm` fit with `scale()`.** A binomial, Poisson or negative binomial `glm` fit with `scale(x2)` or
+`scale(#)` (without `vce(robust)`) got standard errors in the combined system multiplied by the scale:
+21.85 times too large for a quasi-Poisson model of MEPS spending, 4 times with `scale(4)`, and 0.215
+times (too small) for a quasi-binomial model of a proportion. For these families `glm` multiplies e(V)
+by the scale but leaves its scores unchanged, and official `suest` builds the sandwich from both. The
+model's e(V) is now divided by the scale for the combined estimate and put back afterwards, so the
+system gives the same results as with `scale(1)` or `vce(robust)`, as it already did for Gaussian,
+gamma and inverse Gaussian `glm` models, whose scores carry the scale. Found while checking
+quasi-Poisson two-part models (probe_quasi_twopart_v1_2, probe_glmscale_v1_0).
+
+Gate 101 (`test_suest2_glmscale_gate101`): PASSED 42 / 0 (v1_0 35 / 4 on the first build: `sc(x2)` is
+accepted by `glm` but is not `scale()`, and two checks wrongly expected the ivregress and pweight routes
+to accept a `glm`; they refuse it, as before).
+
+The banner and e(suest2_version) move to 1.4.1.
+
+The 36-suite regression passed 36 / 36 on Stata 19.5 (runner v2.11), and so did every gate of the
+rev89 battery (v2.38, 94 gates; gate 101 as v1_1, 42 / 0); the help examples passed 232 / 0.
+Distribution-Date 20261121.
