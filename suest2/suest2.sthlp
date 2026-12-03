@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 1.4.0  19nov2026}{...}
+{* *! version 1.5.0  30nov2026}{...}
 {vieweralsosee "suest" "help suest"}{...}
 {vieweralsosee "margins" "help margins"}{...}
 {vieweralsosee "predict" "help predict"}{...}
@@ -141,6 +141,11 @@ and {cmd:predict(pr)} is the probability of the event by that time. With
 {p 8 12 2}
 {cmd:xtcloglog} with estimators: re, pa.
 
+{p 8 12 2}
+{cmd:xtgee} with the family and link of one of the {cmd:pa} models above: Gaussian
+and identity, binomial and logit, probit, or cloglog, Poisson and log, or negative
+binomial and log.
+
 {pstd}
 Panel systems are unweighted and ordinarily require a common panel identifier.
 Store conventional constituent results; request robust or higher-level
@@ -254,9 +259,10 @@ and {cmd:margins} are not available after MI pooling.
 {title:margins and mecompare}
 
 {pstd}
-A bare {cmd:margins} or {cmd:mecompare} call evaluates the default 
-response for every constituent model. Select one model and prediction 
-statistic with {cmd:predict()}:
+A bare {cmd:margins} or {cmd:mecompare} call evaluates the default response
+for every constituent model: the prediction {cmd:margins} uses after that model
+alone, except after {cmd:stcox}, where it is the probability of the event by
+{cmd:time()}. Select one model and prediction statistic with {cmd:predict()}:
 
 {phang2}{cmd:. margins}{p_end}
 {phang2}{cmd:. margins, dydx(x)}{p_end}
@@ -270,6 +276,14 @@ Options {cmd:at()}, {cmd:dydx()}, {cmd:over()}, {cmd:post}, and other standard
 {cmd:margins} options are supported when the constituent command supports the
 requested prediction. Inference uses the complete joint {cmd:suest2}
 covariance matrix, including the cross-model covariance.
+
+{pstd}
+After {cmd:ivprobit}, {cmd:predict(pr fixedasf)} gives the probability at the
+structural equation's linear prediction, as {cmd:predict, pr fixedasf} does after
+{cmd:ivprobit} itself; after {cmd:ivtobit}, {cmd:ystar()}, {cmd:expected()}, and
+{cmd:prrange()} with {cmd:fixedasf} work the same way:
+
+{phang2}{cmd:. margins, dydx(x) predict(model(iv1) pr fixedasf)}{p_end}
 
 {pstd}
 For a two-part model, fit the two parts as separate models: a model of whether

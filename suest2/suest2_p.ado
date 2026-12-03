@@ -1,11 +1,11 @@
-*! version 0.1.98  19nov2026  | history: CHANGELOG-suest2.md (repo)
+*! version 0.1.99  01dec2026  | history: CHANGELOG-suest2.md (repo)
 program define suest2_p
     version 16
     if "`e(cmd)'" == "suest2_cox" {
         suest2_cox_p `0'
         exit
     }
-    syntax newvarname [if] [in] [, MODEL(string) XB XB0 SUESTXB PR PCR PU0 N NU0 IRU0 PR0(string) PRRange(string asis) MU RATE MEAN MEDIAN SURV HAZARD DENSITY DISTRIBUTION ETA MARGINAL FIXEDonly CONDITIONAL(string) NOOFFset OUTcome(string) YStar(string asis) EXPECTed(string asis) XBSEL PSEL YCOND YEXPECTED MILLS NSHAZARD DEFAULT LEGACY TWOPART(string) DUAN NORMal *]
+    syntax newvarname [if] [in] [, MODEL(string) XB XB0 SUESTXB PR PCR PU0 N NU0 IRU0 PR0(string) PRRange(string asis) MU RATE MEAN MEDIAN SURV HAZARD DENSITY DISTRIBUTION ETA MARGINAL FIXEDonly CONDITIONAL(string) NOOFFset OUTcome(string) YStar(string asis) EXPECTed(string asis) XBSEL PSEL YCOND YEXPECTED MILLS NSHAZARD DEFAULT LEGACY TWOPART(string) DUAN NORMal FIXEDASF *]
 
     if "`e(cmd)'" != "suest2" {
         di as err "suest2 estimation results not found"
@@ -15,7 +15,7 @@ program define suest2_p
     // Two-part prediction: the first model's probability times the second model's mean
     if `"`twopart'"' != "" {
         local badopt 0
-        foreach opt in model xb xb0 suestxb pr pcr pu0 n nu0 iru0 mu rate mean median surv hazard density distribution eta marginal fixedonly conditional outcome ystar expected prrange xbsel psel ycond yexpected mills nshazard default legacy {
+        foreach opt in model xb xb0 suestxb pr pcr pu0 n nu0 iru0 mu rate mean median surv hazard density distribution eta marginal fixedonly conditional outcome ystar expected prrange xbsel psel ycond yexpected mills nshazard default legacy fixedasf {
             if `"``opt''"' != "" local badopt 1
         }
         if trim(`"`pr0'"') != "" | trim(`"`options'"') != "" local badopt 1
@@ -124,7 +124,7 @@ program define suest2_p
         if "`n'" != "" local pass "`pass' n"
         if "`nu0'" != "" local pass "`pass' nu0"
         if "`iru0'" != "" local pass "`pass' iru0"
-        if `"`pr0'"' != "" local pass `"`pass' pr0(`pr0')"'
+        if `"`pr0'"' != "" local pass `"`pass' pr(`pr0')"'
         if `"`prrange'"' != "" local pass `"`pass' pr(`prrange')"'
         if "`mu'" != "" local pass "`pass' mu"
         if `"`ystar'"' != "" local pass `"`pass' ystar(`ystar')"'
@@ -135,12 +135,55 @@ program define suest2_p
         if "`yexpected'" != "" local pass "`pass' yexpected"
         if "`mills'" != "" local pass "`pass' mills"
         if "`nshazard'" != "" local pass "`pass' nshazard"
+        if "`fixedasf'" != "" local pass "`pass' fixedasf"
         if "`rate'" != "" local pass "`pass' rate"
         if "`fixedonly'" != "" local pass "`pass' fixedonly"
         if trim(`"`conditional'"') != "" local pass `"`pass' conditional(`conditional')"'
         if "`nooffset'" != "" local pass "`pass' nooffset"
         if `"`outcome'"' != "" local pass `"`pass' outcome(`outcome')"'
         if trim(`"`options'"') != "" local pass `"`pass' `options'"'
+        suest2_p_legacy `typlist' `varlist' `if' `in', model(`model') `pass'
+        exit
+    }
+
+    // Native statistics the branches below do not compute: the model's own predict on the system coefficients; pr(#) arrives in pr0()
+    local cmd `"`e(suest2_cmd`imodel')'"'
+    if inlist("`cmd'","tobit","intreg","ivtobit","truncreg","heckman") {
+        if trim(`"`pr0'"') != "" & trim(`"`prrange'"') == "" {
+            local prrange `"`pr0'"'
+            local pr0
+        }
+        if ustrregexm(`"`options'"', "^ *e\((.*)\) *$") & trim(`"`expected'"') == "" {
+            local expected = ustrregexs(1)
+            local options
+        }
+    }
+    if "`cmd'" == "stcox" & `"`options'"' == "hr" {
+        local hr hr
+        local options
+    }
+    if ("`cmd'" == "fracreg" & `"`options'"' == "cm") | ("`cmd'" == "betareg" & `"`options'"' == "cmean") | ("`cmd'" == "biprobit" & `"`options'"' == "p11") local options
+    if "`cmd'" == "glm" & "`eta'" != "" {
+        local eta
+        local xb xb
+    }
+    local nat
+    if inlist("`cmd'","poisson","nbreg","zip","zinb") local nat ir
+    else if "`cmd'" == "hetprobit" local nat sigma
+    else if "`cmd'" == "betareg" local nat cvariance xbscale
+    else if "`cmd'" == "biprobit" local nat p10 p01 p00 pmarg1 pmarg2 pcond1 pcond2 xb1 xb2
+    else if "`cmd'" == "streg" local nat time lntime hr
+    local natcnt = inlist("`cmd'","poisson","nbreg","zip","zinb") & (trim(`"`pr0'"') != "" | (inlist("`cmd'","zip","zinb") & "`pr'" != ""))
+    local natcen = inlist("`cmd'","truncreg","heckman") & trim(`"`prrange'`expected'`ystar'"') != ""
+    if (`"`options'"' != "" & `: list options in nat') | `natcnt' | `natcen' {
+        local pass `"`options'"'
+        if trim(`"`pr0'"') != "" local pass `"`pass' pr(`pr0')"'
+        if trim(`"`prrange'"') != "" local pass `"`pass' pr(`prrange')"'
+        if trim(`"`expected'"') != "" local pass `"`pass' e(`expected')"'
+        if trim(`"`ystar'"') != "" local pass `"`pass' ystar(`ystar')"'
+        foreach f in pr n xb mean median nooffset xbsel psel ycond yexpected mills nshazard {
+            if "``f''" != "" local pass `"`pass' `f'"'
+        }
         suest2_p_legacy `typlist' `varlist' `if' `in', model(`model') `pass'
         exit
     }
@@ -156,6 +199,10 @@ program define suest2_p
     local eqstart = e(suest2_eqstart`imodel')
     local nsyseq = e(suest2_nsyseq`imodel')
     local outcomes `"`e(suest2_outcomes`imodel')'"'
+    if "`fixedasf'" != "" & !("`cmd'" == "ivprobit" & "`pr'" != "") & !("`cmd'" == "ivtobit" & trim(`"`ystar'`expected'`prrange'"') != "") {
+        di as err "{bf:fixedasf} goes with {bf:pr} after {bf:ivprobit}, or with {bf:ystar()}, {bf:expected()}, or {bf:prrange()} after {bf:ivtobit}"
+        exit 198
+    }
 
     if !e(suest2_systempred`imodel') {
         di as err "margins-safe prediction is not yet implemented for {bf:`cmd'} models"
@@ -261,7 +308,7 @@ program define suest2_p
         }
         if trim(`"`pr0'"')!="" local badopt 1
         if `badopt' {
-            di as err "betareg active-system prediction supports the native default (the conditional mean) or xb"
+            di as err "betareg active-system prediction supports the native default (the conditional mean, cmean), cvariance, xb, or xbscale"
             di as err "for a direct native prediction only, add option {bf:legacy}"
             exit 198
         }
@@ -306,7 +353,7 @@ program define suest2_p
         }
         if trim(`"`pr0'"')!="" local badopt 1
         if `badopt' {
-            di as err "truncreg active-system prediction supports the native default (the linear prediction) or xb"
+            di as err "truncreg active-system prediction supports the native default (the linear prediction), xb, pr(), e(), or ystar()"
             di as err "for a direct native prediction only, add option {bf:legacy}"
             exit 198
         }
@@ -325,7 +372,7 @@ program define suest2_p
         }
         if trim(`"`pr0'"')!="" local badopt 1
         if `badopt' {
-            di as err "hetprobit active-system prediction supports the native default, pr, or xb"
+            di as err "hetprobit active-system prediction supports the native default, pr, sigma, or xb"
             di as err "for a direct native prediction only, add option {bf:legacy}"
             exit 198
         }
@@ -361,7 +408,7 @@ program define suest2_p
         }
         if trim(`"`pr0'"')!="" local badopt 1
         if `badopt' {
-            di as err "`cmd' active-system prediction supports the native default, n, or xb"
+            di as err "`cmd' active-system prediction supports the native default, n, ir, pr, pr(#), pr(#,#), or xb"
             di as err "for a direct native prediction only, add option {bf:legacy}"
             exit 198
         }
@@ -419,7 +466,7 @@ program define suest2_p
         }
         if trim(`"`pr0'"')!="" local badopt 1
         if `badopt' {
-            di as err "biprobit active-system prediction supports only the native default, the joint probability"
+            di as err "biprobit active-system prediction supports p11 (the native default), p10, p01, p00, pmarg1, pmarg2, pcond1, pcond2, xb1, or xb2"
             di as err "for a direct native prediction only, add option {bf:legacy}"
             exit 198
         }
@@ -437,23 +484,61 @@ program define suest2_p
     // Instrumental-variables probit and tobit. The native DEFAULT of each is
     // the linear prediction of the structural equation, which is this
     // model's first system equation -- the same shape as truncreg. The
-    // average structural function (ivprobit pr; ivtobit e(), ystar()) is a
-    // different quantity that integrates over the reduced-form residual, and
-    // the plain closed forms do NOT reproduce it (measured .0056, .031,
-    // .047), so those statistics are refused here rather than approximated.
+    // average structural function (ivprobit pr; ivtobit e(), ystar(), pr())
+    // integrates over the reduced-form residual, which the plain closed
+    // forms do NOT reproduce (measured .0056, .031, .047).
     if inlist("`cmd'","ivprobit","ivtobit") {
-        local badopt 0
-        foreach opt in pcr pu0 n nu0 iru0 pr mu rate mean median surv hazard density distribution eta marginal fixedonly conditional outcome ystar expected prrange xbsel psel ycond yexpected mills nshazard {
-            if `"``opt''"'!="" local badopt 1
+        // the average structural function: the model's own predict on the system coefficients; margins takes each
+        // model's own margins (suest2_margins), which hold the first-stage residuals at their observed values
+        if "`fixedasf'"=="" & (("`cmd'"=="ivprobit" & "`pr'"!="") | ("`cmd'"=="ivtobit" & trim(`"`ystar'`expected'`prrange'"')!="")) {
+            if `"`e(margins_cmd)'"'=="margins" {
+                di as err "margins gives the `cmd' average structural function through {bf:predict()}, not {bf:expression()}"
+                exit 198
+            }
+            if ("`xb'"!="")+("`pr'"!="")+(trim(`"`ystar'"')!="")+(trim(`"`expected'"')!="")+(trim(`"`prrange'"')!="") > 1 {
+                di as err "specify only one `cmd' prediction statistic"
+                exit 198
+            }
+            local pass pr
+            if trim(`"`ystar'"')!="" local pass `"ystar(`ystar')"'
+            else if trim(`"`expected'"')!="" local pass `"e(`expected')"'
+            else if trim(`"`prrange'"')!="" local pass `"pr(`prrange')"'
+            suest2_p_legacy `typlist' `varlist' `if' `in', model(`model') `pass'
+            exit
         }
-        if trim(`"`pr0'"')!="" local badopt 1
+        local badopt 0
+        foreach opt in pcr pu0 n nu0 iru0 mu rate mean median surv hazard density distribution eta marginal fixedonly conditional outcome ystar expected prrange xbsel psel ycond yexpected mills nshazard {
+            if `"``opt''"'!="" & !("`cmd'`fixedasf'"=="ivtobitfixedasf" & inlist("`opt'","ystar","expected","prrange")) local badopt 1
+        }
+        if trim(`"`pr0'"')!="" | ("`cmd'"=="ivtobit" & "`pr'"!="") local badopt 1
         if `badopt' {
-            di as err "`cmd' active-system prediction supports the native default (the linear prediction) or xb"
-            di as err "the average structural function is not available on the active system"
-            di as err "for a direct native prediction only, add option {bf:legacy}"
+            local ivok = cond("`cmd'"=="ivprobit", ", xb, or pr", ", xb, or ystar(), expected(), or prrange()")
+            di as err "`cmd' active-system prediction supports the native default (the linear prediction)`ivok', with or without fixedasf"
             exit 198
         }
+        if "`xb'"!="" & "`pr'"!="" {
+            di as err "specify only one of pr or xb"
+            exit 198
+        }
+        // ivtobit with fixedasf: its native ystar(), e() or pr() on the system's coefficients
+        if "`cmd'"=="ivtobit" & "`fixedasf'"!="" {
+            if (trim(`"`ystar'"')!="")+(trim(`"`expected'"')!="")+(trim(`"`prrange'"')!="")+("`xb'"!="") > 1 {
+                di as err "specify only one ivtobit prediction statistic"
+                exit 198
+            }
+            local pass `"pr(`prrange')"'
+            if trim(`"`ystar'"')!="" local pass `"ystar(`ystar')"'
+            else if trim(`"`expected'"')!="" local pass `"e(`expected')"'
+            suest2_p_legacy `typlist' `varlist' `if' `in', model(`model') `pass' fixedasf
+            exit
+        }
         quietly _predict double `varlist' `if' `in', xb equation(#`eqstart')
+        // pr fixedasf: the normal of the structural linear prediction
+        if "`pr'"!="" {
+            quietly replace `varlist'=normal(`varlist') `if' `in'
+            label variable `varlist' "Fixed structural function probabilities"
+            exit
+        }
         label variable `varlist' "Linear prediction"
         exit
     }
@@ -511,11 +596,11 @@ program define suest2_p
         }
         if trim(`"`pr0'"')!="" local badopt 1
         if `badopt' {
-            di as err "`cmd' active-system prediction supports xb, ystar(), expected(), or prrange()"
+            di as err "`cmd' active-system prediction supports xb, ystar(), e() or expected(), or pr() or prrange()"
             exit 198
         }
         if "`pr'"!="" {
-            di as err "use prrange(lower,upper) after `cmd'"
+            di as err "use pr(lower,upper) after `cmd'"
             exit 198
         }
         local nstat=("`xb'"!="")+(trim(`"`ystar'"')!="")+(trim(`"`expected'"')!="")+(trim(`"`prrange'"')!="")
@@ -540,7 +625,7 @@ program define suest2_p
         }
         if trim(`"`pr0'"')!="" local badopt 1
         if `badopt' {
-            di as err "heckman active-system prediction supports xb, xbsel, psel, ycond, yexpected, mills, or nshazard"
+            di as err "heckman active-system prediction supports xb, xbsel, psel, ycond, yexpected, mills, nshazard, pr(), e(), or ystar()"
             exit 198
         }
         local nstat=("`xb'"!="")+("`xbsel'"!="")+("`psel'"!="")+("`ycond'"!="")+("`yexpected'"!="")+("`mills'"!="")+("`nshazard'"!="")
@@ -568,12 +653,12 @@ program define suest2_p
         }
         if trim(`"`pr0'"')!="" local badopt 1
         if `badopt' {
-            di as err "stcox active-system prediction supports pr, the probability of the event by time(), or xb"
+            di as err "stcox active-system prediction supports pr, the probability of the event by time(), xb, or hr"
             exit 198
         }
-        local nstat=("`xb'"!="")+("`pr'"!="")
+        local nstat=("`xb'"!="")+("`pr'"!="")+("`hr'"!="")
         if `nstat'>1 {
-            di as err "specify only one of pr or xb"
+            di as err "specify only one of pr, xb, or hr"
             exit 198
         }
         tempvar coxeta
@@ -581,6 +666,10 @@ program define suest2_p
         if "`xb'"!="" {
             quietly generate `typlist' `varlist'=`coxeta' `if' `in'
             label variable `varlist' "Linear prediction plus ln H0(t)"
+        }
+        else if "`hr'"!="" {
+            quietly generate `typlist' `varlist'=exp(`coxeta'-[#`eqstart']_b[_cons]) `if' `in'
+            label variable `varlist' "Predicted hazard ratio"
         }
         else {
             quietly generate `typlist' `varlist'=1-exp(-exp(`coxeta')) `if' `in'
@@ -592,15 +681,20 @@ program define suest2_p
     // Parametric survival models estimated by streg.
     if "`cmd'"=="streg" {
         local badopt 0
-        foreach opt in pcr pu0 n nu0 iru0 mu rate distribution eta marginal fixedonly conditional nooffset outcome ystar expected prrange xbsel psel ycond yexpected mills nshazard {
+        foreach opt in pcr pu0 n nu0 iru0 mu rate density distribution eta marginal fixedonly conditional nooffset outcome ystar expected prrange xbsel psel ycond yexpected mills nshazard {
             if `"``opt''"'!="" local badopt 1
         }
         if trim(`"`pr0'"')!="" local badopt 1
         if `badopt' {
-            di as err "streg active-system prediction supports the native default, xb, mean, median, surv, hazard, density, or pr"
+            di as err "streg active-system prediction supports the native default, xb, mean, median, surv, hazard, or pr; mean and median take time or lntime"
             exit 198
         }
-        local nstat=("`xb'"!="")+("`mean'"!="")+("`median'"!="")+("`surv'"!="")+("`hazard'"!="")+("`density'"!="")+("`pr'"!="")
+        // as after streg alone, margins refuses hazard where it uses _t: every distribution but the exponential
+        if "`hazard'"!="" & `"`e(margins_cmd)'"'=="margins" & `"`e(suest2_distribution`imodel')'"'!="ereg" {
+            di as err "predict option hazard not appropriate with margins"
+            exit 322
+        }
+        local nstat=("`xb'"!="")+("`mean'"!="")+("`median'"!="")+("`surv'"!="")+("`hazard'"!="")+("`pr'"!="")
         if `nstat'>1 {
             di as err "specify only one streg prediction statistic"
             exit 198
@@ -615,7 +709,6 @@ program define suest2_p
         else if "`median'"!="" local pass "median"
         else if "`surv'"!="" local pass "surv"
         else if "`hazard'"!="" local pass "hazard"
-        else if "`density'"!="" local pass "density"
         suest2_p_legacy `typlist' `varlist' `if' `in', model(`model') `pass'
         exit
     }
@@ -1358,7 +1451,7 @@ program define suest2_p
         else {
             if "`pr'" != "" local badopt 1
             if `badopt' {
-                di as err "`cmd' active-system prediction supports the native default, n, or xb"
+                di as err "`cmd' active-system prediction supports the native default, n, ir, pr(#), pr(#,#), or xb"
                 exit 198
             }
             local nstat = ("`xb'" != "") + ("`n'" != "")

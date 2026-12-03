@@ -1,4 +1,4 @@
-*! version 0.1.81  19nov2026  | history: CHANGELOG-suest2.md (repo)
+*! version 0.1.82  01dec2026  | history: CHANGELOG-suest2.md (repo)
 * Candidate 21. LIVE METADATA ON LINE 2, NOT HISTORY -- do not move it to
 * the changelog. run_suest2_v0175_full_regression.do:123,
 * test_suest2_v0175_marginsdefault_pa.do:191 and
@@ -192,6 +192,13 @@ program define suest2_margins, rclass
     capture confirm scalar e(suest2_ivregress)
     if !_rc local isiv=e(suest2_ivregress)
 
+    // the iv average structural function takes each model's own margins, which hold the first-stage residuals fixed
+    local isivasf 0
+    foreach i of local indices {
+        if inlist(`"`e(suest2_cmd`i')'"',"ivprobit","ivtobit") & !`hasexpr' & !strpos(lower(`"`raw'"'),"fixedasf") & ///
+            ustrregexm(lower(`"`raw'"'),"predict\(.*(\bpr\b|\be *\(|ystar *\(|expected *\(|prrange *\()") local isivasf 1
+    }
+
     if `allxtnbregrebeta' & strpos(lower(`"`raw'"'),"pr0(") {
         di as err "margins after beta xtnbreg, re does not support pr0(); use predict for observation-level probabilities"
         exit 498
@@ -199,7 +206,7 @@ program define suest2_margins, rclass
 
     if `ismehetero' | `allxtmlogit' | `allxtpa' | `allxtlogitfe' | `allxtpoissonfe' | ///
         `allxtpoissonregamma' | ///
-        `allxtnbregrebeta' | `allxtnbregfe' | `allivregress' | `isiv' | ///
+        `allxtnbregrebeta' | `allxtnbregfe' | `allivregress' | `isiv' | `isivasf' | ///
         (`hasdydx' & `allme') | (`hasdydx' & `allordinarycat' & trim(`"`selected'"')!="" & !`hasexpr') | ///
         `allmecount' | `allmeologit' | ///
         `allmeoprobit' | `allmecloglog' | ///
@@ -378,6 +385,11 @@ program define suest2_margins, rclass
         }
     }
 
+    // hr leaves out the block's constant, which margins' chain rule shifts: differentiate directly, as after streg alone
+    foreach i of local indices {
+        if inlist(`"`e(suest2_cmd`i')'"',"streg","stcox") & ustrregexm(lower(`"`0'"'),"predict\(.*\bhr\b") & ///
+            !strpos(lower(`"`0'"'),"nochainrule") local 0 `"`0' nochainrule"'
+    }
     quietly suest2_margins_set "margins" `"`targetoff'"' ""
     capture noisily margins `0'
     local rc = _rc
@@ -602,15 +614,14 @@ program define suest2_margins_me_dydx, rclass
         di as err "use the native marginal prediction or conditional(fixedonly)"
         exit 198
     }
-    if (strpos(`"`lowpredict'"', "xb") & !`allmestreg' & !`allxtgre' & !`allivregress') | ///
-        strpos(`"`lowpredict'"', "legacy") {
+    if strpos(`"`lowpredict'"', "legacy") {
         capture quietly estimates restore `systemsave'
         capture quietly estimates drop `systemsave'
         foreach M in `bsys' `Vsys' `bpiece' `Jpiece' `Fpiece' ///
             `bjoint' `Jjoint' `Vjoint' `table' `bpost' `Vpost' `Jpost' {
             capture matrix drop `M'
         }
-        di as err "mixed-model dydx() supports validated native response definitions; mestreg and Gaussian nonlinear xt bridges also support xb"
+        di as err "option {bf:legacy} is not available with margins for this system"
         exit 198
     }
     local s2wt
@@ -779,7 +790,7 @@ program define suest2_margins_me_dydx, rclass
             local predinner=itrim(trim(ustrregexra(`"`predict'"',"(?i)model\([^)]*\)","")))
             local predinner=lower(`"`predinner'"')
             local nativepred
-            local s2bad=(`"`syscmd'"'=="stcox" & !inlist(`"`predinner'"',"","pr","xb")) | ///
+            local s2bad=(`"`syscmd'"'=="stcox" & !inlist(`"`predinner'"',"","pr","xb","hr")) | ///
                 (`"`predinner'"'=="pr" & missing(`s2t'))
             if `s2bad' {
                 capture quietly estimates restore `systemsave'
@@ -788,12 +799,13 @@ program define suest2_margins_me_dydx, rclass
                     `bjoint' `Jjoint' `Vjoint' `table' `bpost' `Vpost' `Jpost' {
                     capture matrix drop `M'
                 }
-                if `"`syscmd'"'=="stcox" di as err "stcox active-system prediction supports pr, the probability of the event by time(), or xb"
+                if `"`syscmd'"'=="stcox" di as err "stcox active-system prediction supports pr, the probability of the event by time(), xb, or hr"
                 else di as err "{bf:pr} after {cmd:streg} needs the time; run {cmd:suest2} with {bf:time(#)}"
                 exit 198
             }
             if `"`syscmd'"'=="stcox" {
                 if `"`predinner'"'=="xb" local nativepred "expression(predict(xb))"
+                else if `"`predinner'"'=="hr" local nativepred "expression(exp(predict(xb)-_b[_cons]))"
                 else local nativepred "expression(1-exp(-exp(predict(xb))))"
             }
             else if `"`predinner'"'=="pr" {
@@ -871,7 +883,7 @@ program define suest2_margins_me_dydx, rclass
                 exit 198
             }
         }
-        else if `"`syscmd'"'=="xtmlogit" {
+        else if inlist(`"`syscmd'"',"xtmlogit","ivprobit","ivtobit") {
             local predinner `"`predict'"'
             while 1 {
                 local predlower=lower(`"`predinner'"')
@@ -882,7 +894,7 @@ program define suest2_margins_me_dydx, rclass
                 if !`mq' {
                     capture quietly estimates restore `systemsave'
                     capture quietly estimates drop `systemsave'
-                    di as err "invalid model() specification in xtmlogit margins prediction"
+                    di as err "invalid model() specification in `syscmd' margins prediction"
                     exit 198
                 }
                 local mbefore=substr(`"`predinner'"',1,`mp'-1)

@@ -1,5 +1,5 @@
 {smcl}
-{* 2026-11-19 Trenton D Mize -- matches mecompare v1.15.0}{...}
+{* 2026-12-02 Trenton D Mize -- matches mecompare v1.16.0}{...}
 {title:Title}
 
 {p2colset 5 16 16 1}{...}
@@ -193,6 +193,11 @@ when fit with {opt intpoints(24)} (or >24).
 {p 8 12 2}
 {cmd:xtpoisson} with estimators: re (normal or gamma random effects), fe,
 pa. {cmd:xtnbreg} with estimators: re, pa.
+
+{p 8 12 2}
+{cmd:xtgee} with the family and link of one of the {cmd:pa} models above: Gaussian
+and identity, binomial and logit, probit, or cloglog, Poisson and log, or negative
+binomial and log.
 
 {p 8 12 2}
 {cmd:xtnbreg, fe} is not supported.
@@ -508,7 +513,9 @@ Continuous and binary focal variables are unaffected.
 
 {p2col:{opt mcomp:are(method)}} adjusts the p-values (and confidence 
 intervals, when shown) of the contrasts of nominal focal variables for 
-multiple comparisons; {it:method} is {opt bonferroni} or {opt sidak}. A 
+multiple comparisons; {it:method} is {opt bonferroni}, {opt sidak}, or 
+{opt holm}. With {opt holm}, the confidence intervals are Bonferroni-adjusted, 
+as Holm's method adjusts only p-values. A 
 variable's contrasts within one model form a set, and its Difference rows 
 form a set of their own. The estimates, e(b) and e(V) do not change.
 {p_end}

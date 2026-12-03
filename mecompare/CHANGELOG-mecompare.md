@@ -5,6 +5,46 @@ mecompare` printed all 87 of these lines (surface gate v1.1, cell
 1.mecompare); the `.ado` now carries one banner line, matching
 `meinequality.ado` and `totalme.ado`.
 
+## v1.16.0 -- 02dec2026, mcompare(holm); uncentered effects after xtreg, fe
+
+**`mcompare(holm)`.** Holm's step-down adjustment joins `bonferroni` and `sidak`. Within each set (a
+nominal variable's contrasts within one model, by() or over() level and outcome; the Difference rows; the
+ratio rows), the p-values in order are multiplied by m, m-1, ..., 1, each kept at least as large as the
+one before it and at most 1, the adjustment `test, mtest(holm)` gives. Holm's method has no confidence
+intervals, so the CIs are the Bonferroni ones, and the note under the table says so: "NOTE: p-values of
+the contrasts are Holm-adjusted and CIs are Bonferroni-adjusted (Holm's method has no CIs) within each
+variable and model; the Difference rows are adjusted as a set of their own." A bare `mecompare` (replay)
+now prints the mcompare() note under the table too, and e(mcompare) is stored only when some contrasts
+were adjusted. Owner's request and decisions (02dec2026). Gate 104 (`test_mcompare_holm_gate104`): PASSED
+96 / 0 (v1_0 93 / 2: the gate split row names at their spaces, so it counted a row of `hours` with the
+`race` rows).
+
+Help: `holm` in the mcompare() entry, with a sentence on the CIs.
+
+**`uncentered` after `xtreg, fe`.** `mecompare x, models(A B) uncentered` after `xtreg, fe` models
+stopped r(498), "not estimable". After `xtreg, fe` the model's constant is a function of its slopes, so
+the margin at the observed values has no variance, and `margins` then posted a variance of zero for
+every margin in the call. mecompare now rebuilds that variance from the derivatives `margins` reports
+and the system's covariance, and a margin with no variance is taken as not estimable only when its
+estimate is 0 as well, as `margins` posts one it cannot estimate. The effects equal the centered ones,
+each model's coefficient of x, and R's: A .679 (.042), B .521 (.044), difference .158 (.020). Found in the suest R audit.
+
+**Plain `xtgee` models** with the family and link of a population-averaged command run through suest2
+1.5.0 and _mec_canonical 1.9.0.
+
+Gate 102 (`test_audit_fixes_gate102_v1_8`): PASSED 164 / 0.
+
+Help: plain `xtgee` in the list of panel models.
+
+## metest 0.6.0 -- 02dec2026, mcompare(holm)
+
+`mcompare(holm)` adjusts the p-values of the `pwcompare`, `sequential` or `reference` rows of one call
+by Holm's step-down method, as mecompare's option does; the CIs are the Bonferroni ones, and the note
+says so: "NOTE: p-values are Holm-adjusted and CIs Bonferroni-adjusted (Holm's method has no CIs) for
+the 10 comparisons." With `add`, only the call's own rows are adjusted. Gate 104.
+
+Help: `holm` in the mcompare() entry, with a sentence on the CIs.
+
 ## v1.15.0 -- 19nov2026, survey subpopulations and replicate weights
 
 **Survey subpopulations.** After `svy, subpop()`, mecompare now averages the marginal effects over

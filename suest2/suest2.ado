@@ -1,4 +1,4 @@
-*! version 1.4.1  20nov2026  | history: CHANGELOG-suest2.md (repo)
+*! version 1.5.0  01dec2026  | history: CHANGELOG-suest2.md (repo)
 program define suest2, sortpreserve eclass
     version 16
     *Stata 16 or later, including the version the caller sets
@@ -41,6 +41,7 @@ program define suest2, sortpreserve eclass
 
     // gologit2 cannot compute scores when an equation name has a character a Stata name cannot have
     suest2_g2scan `0'
+    suest2_geescan `0'
 
     // Cox models need time(#)
     quietly suest2_coxscan `0'
@@ -229,7 +230,7 @@ program define suest2, sortpreserve eclass
             if `"`s2bad'"' != "" {
                 di as err "{bf:suest2} cannot combine these results: `s2why'"
                 if `"`s2bad'"' != "system" ///
-                    di as err "first affected model: {bf:`s2bad'}"
+                    di as err "affected model" cond(`: word count `s2bad'' > 1, "s", "") ": {bf:`s2bad'}"
                 if `"`s2cox'"' != ""  suest2_coxfinish 1 `s2cox'
                 exit 322
             }
@@ -443,8 +444,12 @@ program define suest2, sortpreserve eclass
         else local allxtlogitfe 0
         if `xtmlogit_path' & ("`e(cmd)'"=="xtmlogit" | "`e(cmd2)'"=="xtmlogit") ///
             local cmd`i' "xtmlogit"
-        if `xtpa_path' & "`e(cmd)'"=="xtgee" & "`e(model)'"=="pa" ///
-            local cmd`i' `"`e(cmd2)'"'
+        local gee`i' ""
+        if "`e(cmd)'"=="xtgee" {
+            quietly _mec_canonical, cmd(xtgee) cmd2("`e(cmd2)'") model("`e(model)'")
+            local gee`i' "`r(canon)'"
+            if `xtpa_path' & "`e(model)'"=="pa"  local cmd`i' "`gee`i''"
+        }
         if `mehetero_path' {
             quietly suest2_mehetero_identify
             if r(supported) local cmd`i' `"`r(activecmd)'"'
@@ -696,10 +701,12 @@ program define suest2, sortpreserve eclass
         if !`nativeHrc`i'' local nativeH`i' `nativeH'
 
         local marginsok `"`marginsok' `e(marginsok)'"'
-        if inlist("`cmd`i''","tobit","intreg") {
+        if inlist("`cmd`i''","tobit","intreg","ivtobit") {
             local marginsok `"`marginsok' PRRange(passthru) EXPECTed(passthru)"'
         }
         local marginsnotok `"`marginsnotok' `e(marginsnotok)'"'
+        // as after streg alone: surv uses _t, the outcome (hazard too except after the exponential; suest2_p)
+        if "`cmd`i''" == "streg"  local marginsnotok `"`marginsnotok' surv"'
         local asbalanced `"`asbalanced' `e(asbalanced)'"'
         local asobserved `"`asobserved' `e(asobserved)'"'
 
@@ -744,7 +751,7 @@ program define suest2, sortpreserve eclass
         if inlist("`cmd`i''","melogit","meprobit","mecloglog","mepoisson","menbreg","meologit","meoprobit","megaussian","megamma") | ///
             "`cmd`i''"=="mestreg" local systempred`i' 1
         if "`e(cmd)'" == "xtgee" & "`e(model)'" == "pa" & ///
-            inlist("`e(cmd2)'","xtreg","xtlogit","xtprobit","xtcloglog","xtpoisson","xtnbreg") ///
+            inlist("`gee`i''","xtreg","xtlogit","xtprobit","xtcloglog","xtpoisson","xtnbreg") ///
             local systempred`i' 1
         if !`systempred`i'' local allsystem 0
 
@@ -945,7 +952,7 @@ program define suest2, sortpreserve eclass
     * only thing holding them together and a comment is not a mechanism.
     * Enforced now in two places that can fail: stata_preflight.py E10 at
     * build time, gate 32 v1_1 PART 0 at run time.
-    ereturn local suest2_version "1.4.1"
+    ereturn local suest2_version "1.5.0"
     ereturn scalar suest2_svy = (`survey_path' != 0)
     ereturn scalar suest2_ivregress = `ivregress_path'
     ereturn scalar suest2_xtlogit_fe = `allxtlogitfe'
@@ -1093,8 +1100,8 @@ program define suest2_routescan, rclass
         }
         else if "`fam'" == "xtpa" {
             if "`e(cmd)'" == "xtgee" & "`e(model)'" == "pa" {
-                local cmd2 = lower(trim("`e(cmd2)'"))
-                if `: list posof "`cmd2'" in xtpasupported' local hit 1
+                quietly _mec_canonical, cmd(xtgee) cmd2("`e(cmd2)'") model("`e(model)'")
+                if `: list posof "`r(canon)'" in xtpasupported' local hit 1
             }
         }
         else if "`fam'" == "mixed" {
@@ -1117,6 +1124,26 @@ program define suest2_routescan, rclass
         return scalar n_svyivregress = `nsvyiv'
     }
     return local names `"`names'"'
+end
+
+// xtgee: only the family and link of a pa model of xtreg, xtlogit, xtprobit, xtcloglog, xtpoisson or xtnbreg
+program define suest2_geescan
+    version 16
+    syntax [anything] [, *]
+    est_expand `"`anything'"', min(1) default(.)
+    local names `"`r(names)'"'
+    local names : list uniq names
+    foreach name of local names {
+        if "`name'" == "." continue
+        capture quietly estimates restore `name'
+        if _rc | "`e(cmd)'" != "xtgee" continue
+        quietly _mec_canonical, cmd(xtgee) cmd2("`e(cmd2)'") model("`e(model)'")
+        if "`r(canon)'" != "xtgee" continue
+        di as err "model {bf:`name'} is an {cmd:xtgee} model with family `e(family)' and link `e(link)'; " /*
+        */ "{cmd:suest2} combines {cmd:xtgee} models with the family and link of {cmd:xtreg}, {cmd:xtlogit}, " /*
+        */ "{cmd:xtprobit}, {cmd:xtcloglog}, {cmd:xtpoisson}, or {cmd:xtnbreg} with the {cmd:pa} option"
+        exit 322
+    }
 end
 
 // gologit2 names its equations after the outcome's value labels; its predict, scores fails on a character a name cannot have
@@ -1348,7 +1375,7 @@ program define suest2_vcescan, rclass
             local needconv 1
             capture confirm matrix e(V_modelbased)
             if _rc {
-                local bad "`nm'"
+                local bad `bad' `nm'
                 local badwhy "no e(V_modelbased) is stored, so the model-based covariance the joint sandwich needs as bread is not available"
             }
         }
@@ -5166,7 +5193,8 @@ program define suest2_xtpaestimate, sortpreserve eclass
             continue, break
         }
 
-        local activecmd = lower(trim("`e(cmd2)'"))
+        quietly _mec_canonical, cmd("`e(cmd)'") cmd2("`e(cmd2)'") model("`e(model)'")
+        local activecmd "`r(canon)'"
         local supported "xtreg xtlogit xtprobit xtcloglog xtpoisson xtnbreg"
         local issupported : list posof "`activecmd'" in supported
         if "`e(cmd)'" != "xtgee" | "`e(model)'" != "pa" | !`issupported' {

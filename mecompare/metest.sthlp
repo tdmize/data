@@ -1,5 +1,5 @@
 {smcl}
-{* 2026-11-16 Trenton D Mize -- matches metest v0.5.2}{...}
+{* 2026-12-02 Trenton D Mize -- matches metest v0.6.0}{...}
 {title:Title}
 
 {p2colset 5 16 16 1}{...}
@@ -141,7 +141,9 @@ minus the later one, e.g., ME 1 minus ME 2.{p_end}
 {p2col:{opt mcomp:are(method)}}adjusts the p-values (and confidence
 intervals, when shown) of the {opt pwcompare}, {opt sequential}, or
 {opt reference} rows for multiple comparisons;
-{it:method} is {opt bonferroni} or {opt sidak}.{p_end}
+{it:method} is {opt bonferroni}, {opt sidak}, or {opt holm}. With {opt holm},
+the confidence intervals are Bonferroni-adjusted, as Holm's method adjusts only
+p-values.{p_end}
 
 {dlgtab:Accumulating results}
 

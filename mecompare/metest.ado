@@ -1,4 +1,4 @@
-*! metest v0.5.2 Trenton Mize 2026-11-16  | history: CHANGELOG-mecompare.md (repo)
+*! metest v0.6.0 Trenton Mize 2026-12-02  | history: CHANGELOG-mecompare.md (repo)
 * Tests and combines estimates by their number in the table, or by name.
 * A number is the n-th non-omitted column of e(b) -- the ME # after mecompare,
 * but well defined after any e-class command. Expressions without "=" go to
@@ -100,8 +100,9 @@ program define metest, rclass
 		local mcm = lower(trim(`"`mcompare'"'))
 		if strlen("`mcm'") >= 3 & strpos("bonferroni", "`mcm'") == 1  local mcmeth "bonferroni"
 		if strlen("`mcm'") >= 3 & strpos("sidak", "`mcm'") == 1       local mcmeth "sidak"
+		if strlen("`mcm'") >= 3 & strpos("holm", "`mcm'") == 1        local mcmeth "holm"
 		if "`mcmeth'" == "" {
-			display as error "{opt mcompare()} takes {bf:bonferroni} or {bf:sidak}."
+			display as error "{opt mcompare()} takes {bf:bonferroni}, {bf:sidak}, or {bf:holm}."
 			exit 198
 			}
 		}
@@ -264,7 +265,7 @@ program define metest, rclass
 			}
 		local pwm = cond("`pwo'" == "pwcompare", `pwk'*(`pwk' - 1)/2, `pwk' - 1)
 		local pwlv = `level'/100
-		if "`mcmeth'" == "bonferroni"  scalar `pwcv' = invnormal(1 - (1 - `pwlv')/(2*`pwm'))
+		if inlist("`mcmeth'", "bonferroni", "holm")  scalar `pwcv' = invnormal(1 - (1 - `pwlv')/(2*`pwm'))
 		if "`mcmeth'" == "sidak"  scalar `pwcv' = invnormal(1 - (1 - `pwlv'^(1/`pwm'))/2)
 		local pwst ""
 		if `"`statistics'"' != ""  local pwst `"statistics(`statistics')"'
@@ -308,6 +309,27 @@ program define metest, rclass
 				}
 			}
 		local r1 = rowsof(`matrix') - `pwm' + 1
+*		holm: the call's p-values in order times m, m-1, ..., with the running maximum
+		local cols : colnames `matrix'
+		local pc : list posof "pvalue" in cols
+		if "`mcmeth'" == "holm" & `pc' > 0 {
+			tempname P h
+			matrix `P' = `matrix'[1...,`pc']
+			local rN = rowsof(`matrix')
+			forvalues q = `r1'/`rN' {
+				if missing(`P'[`q',1])  continue
+				scalar `h' = 0
+				forvalues j = `r1'/`rN' {
+					if !(`P'[`j',1] <= `P'[`q',1])  continue
+					local pos = 1
+					forvalues k = `r1'/`rN' {
+						if `P'[`k',1] < `P'[`j',1]  local ++pos
+						}
+					scalar `h' = max(`h', (`pwm' - `pos' + 1)*`P'[`j',1])
+					}
+				matrix `matrix'[`q',`pc'] = min(1, `h')
+				}
+			}
 		matrix `pwT' = `matrix'[`r1'...,1...]
 		if "`notable'" == "" {
 			_metest_show `matrix', decimals(`decimals') width(`width') /*
@@ -319,7 +341,9 @@ program define metest, rclass
 			if "`mcmeth'" != "" {
 				di ""
 				local mcml = cond("`mcmeth'" == "bonferroni", "Bonferroni", "Sidak")
-				if `pwm' > 1  di as text "NOTE: p-values (and CIs) are `mcml'-adjusted for the `pwm' comparisons."
+				local mcnt "p-values (and CIs) are `mcml'-adjusted"
+				if "`mcmeth'" == "holm"  local mcnt "p-values are Holm-adjusted and CIs Bonferroni-adjusted (Holm's method has no CIs)"
+				if `pwm' > 1  di as text "NOTE: `mcnt' for the `pwm' comparisons."
 				else  di as text "NOTE: there is one comparison, so nothing was adjusted."
 				}
 			}

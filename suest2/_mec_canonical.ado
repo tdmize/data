@@ -1,4 +1,4 @@
-*! _mec_canonical v1.8.0 Trenton Mize 2026-11-14  | history: CHANGELOG-suest2.md (repo)
+*! _mec_canonical v1.9.0 Trenton Mize 2026-11-30  | history: CHANGELOG-suest2.md (repo)
 
 capture program drop _mec_canonical
 program define _mec_canonical, rclass
@@ -105,6 +105,15 @@ program define _mec_canonical, rclass
 	*	from e(cmdline). suest2 already combined logistic pairs at rc 0,
 	*	so this was mecompare's gate alone.
 	if "`cmd'" == "logistic"  local cmd "logit"
+	*A plain xtgee model is named after the xt command whose pa option fits its family and link
+	if "`cmd'" == "xtgee" & "`cmd2'" == "" {
+		local f = lower(trim("`e(family)'"))
+		local l = lower(trim("`e(link)'"))
+		if "`f'" == "gaussian" & "`l'" == "identity"  local cmd2 "xtreg"
+		else if "`f'" == "binomial" & inlist("`l'", "logit", "probit", "cloglog")  local cmd2 "xt`l'"
+		else if "`f'" == "poisson" & "`l'" == "log"  local cmd2 "xtpoisson"
+		else if strpos("`f'", "negative binomial") == 1 & "`l'" == "log"  local cmd2 "xtnbreg"
+		}
 
 	local canon "`cmd'"
 	*	a command that posts under another name is identified by cmd2

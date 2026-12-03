@@ -3,7 +3,7 @@
 *******************
 
 capture program drop mecompare
-*! mecompare v1.15.0 Trenton Mize 2026-11-19  | history: CHANGELOG-mecompare.md (repo)
+*! mecompare v1.16.0 Trenton Mize 2026-12-02  | history: CHANGELOG-mecompare.md (repo)
 
 program define mecompare, eclass 
 	version 16.0
@@ -28,6 +28,7 @@ program define mecompare, eclass
 					cspec(`"`e(dcspec)'"') rspec(`"`e(drspec)'"') 	///
 					nodotz underscore
 				if e(k_noest) > 0 & e(k_noest) < .  _mec_nenote `=e(n_mods)'
+				if "`e(mcompare)'" != ""  _mec_mcnote `e(mcompare)' 1
 				}
 			exit
 			}
@@ -305,14 +306,15 @@ else {
 if "`statistics'" == "all" {	// helps with labeling table at end
 	local stats = "estimate se z pvalue ll ul"
 	}	
-*mcompare(): Bonferroni or Sidak adjustment of each nominal variable's contrasts
+*mcompare(): Bonferroni, Sidak or Holm adjustment of each nominal variable's contrasts
 local mcmeth ""
 if `"`mcompare'"' != "" {
 	local mcm = lower(trim(`"`mcompare'"'))
 	if strlen("`mcm'") >= 3 & strpos("bonferroni", "`mcm'") == 1  local mcmeth "bonferroni"
 	if strlen("`mcm'") >= 3 & strpos("sidak", "`mcm'") == 1       local mcmeth "sidak"
+	if strlen("`mcm'") >= 3 & strpos("holm", "`mcm'") == 1        local mcmeth "holm"
 	if "`mcmeth'" == "" {
-		di as err "{opt mcompare()} takes {bf:bonferroni} or {bf:sidak}."
+		di as err "{opt mcompare()} takes {bf:bonferroni}, {bf:sidak}, or {bf:holm}."
 		exit 198
 		}
 	}
@@ -2278,8 +2280,11 @@ if "`commands'" != "" {		// show command line if requested
 	di as result `"    `marginscmd' `if' `in', `mrgspec' `predspec' `mimarginsspec' `overspec' `atmeans'`mecsubspec' `marginsopt'`mecnoec' post"'
 	}
 
+tempname mecVs
+capture matrix `mecVs' = e(V)
 `cmdqui'	`marginscmd' `if' `in', `mrgspec' `predspec' `mimarginsspec' /*
 		*/ `overspec' `atmeans'`mecsubspec' `marginsopt'`mecnoec' post  
+_mec_vfix `mecVs'
 *The stripe margins posted decides the crosswalk: each model labelled by equation, or by _predict
 if "`engine'" != "gsem" {
 	local mecceq : coleq e(b)
@@ -3878,14 +3883,7 @@ if `"`cochange'"' != "" {
 	di as text "NOTE: `change2': `ccnote'."
 	}
 
-if "`mcmeth'" != "" {
-	di ""
-	local mcml = cond("`mcmeth'" == "bonferroni", "Bonferroni", "Sidak")
-	if `mcadj' == 1  di as text "NOTE: p-values (and CIs) of the contrasts are `mcml'-adjusted within each " /*
-		*/ "variable and model; the Difference rows are adjusted as a set of their own."
-	else  di as text "NOTE: {opt mcompare()} adjusts the contrasts of a nominal variable with " /*
-		*/ "three or more categories; there are none here, so nothing was adjusted."
-	}
+if "`mcmeth'" != ""  _mec_mcnote `mcmeth' `mcadj'
 
 if "`rrnote'" != "" {
 	di ""
@@ -3990,7 +3988,7 @@ if `K' > 0 {
 		}
 	}
 	if `"`marginsopt'"' != ""  ereturn local marginsopt `"`marginsopt'"'
-	if "`mcmeth'" != ""  ereturn local mcompare "`mcmeth'"
+	if `mcadj' == 1  ereturn local mcompare "`mcmeth'"
 	*Stash the matlist display specs for replay (strip embedded quotes)
 	local __dt : subinstr local N_title `"""' "", all
 	local __dt = stritrim("`__dt'")
@@ -4072,12 +4070,13 @@ program define _mec_nest, eclass
 		local cs `"`cs' (C`i': _b[`c'])"'
 		}
 	*The margins' covariance; then each effect's slopes, which nlcom returns beside the margins when V is the identity
-	tempname V vd b I R G Gg C D
+	tempname V vd mb b I R G Gg C D
 	qui est restore mec_margins
 	capture qui nlcom `cs'
 	if _rc  exit
 	matrix `V' = r(V)
 	matrix `vd' = vecdiag(`V')
+	matrix `mb' = r(b)
 	matrix `b' = e(b)
 	matrix `I' = I(colsof(`b'))
 	capture ereturn repost b = `b' V = `I', rename
@@ -4106,13 +4105,13 @@ program define _mec_nest, eclass
 			}
 		}
 	qui est restore mec_margins
-	*Flag an effect that uses a margin with no variance, or whose part from one model has no variance or no slope
+	*Flag an effect that uses a margin margins could not estimate (posted as 0 with no variance), or whose part from one model has no variance or no slope
 	local gs ""
 	forvalues k = 1/`K' {
 		local f`k' = 0
 		local m`k' ""
 		foreach i of local r`k' {
-			if `vd'[1,`i'] == 0  local f`k' = 1
+			if `vd'[1,`i'] == 0 & `mb'[1,`i'] == 0  local f`k' = 1
 			local g : word `i' of `grp'
 			local m`k' : list m`k' | g
 			}
@@ -4137,6 +4136,37 @@ program define _mec_nest, eclass
 		if `f`k''  local ne `ne' `k'
 		}
 	c_local mecne "`ne'"
+end
+
+capture program drop _mec_vfix
+program define _mec_vfix, eclass
+*margins can post no variance at all when one margin has none (xtreg, fe at the observed values); rebuild it from e(Jacobian)
+	version 16.0
+	args Vs
+	capture confirm matrix `Vs'
+	if _rc  exit
+	capture confirm matrix e(Jacobian)
+	if _rc  exit
+	tempname V J
+	matrix `V' = e(V)
+	matrix `J' = e(Jacobian)
+	if colsof(`J') != colsof(`Vs')  exit
+	mata: st_local("mecok", strofreal(!any(st_matrix("`V'") :!= 0) & any(st_matrix("`J'") :!= 0)))
+	if !`mecok'  exit
+	matrix `V' = `J' * `Vs' * `J''
+	matrix `V' = (`V' + `V'') / 2
+	*A margin with no variance gets an exact zero row and column; rounding left in them makes the repost post zeros
+	mata: st_local("mecmx", strofreal(max(diagonal(st_matrix("`V'")))))
+	forvalues i = 1/`=rowsof(`V')' {
+		if `V'[`i',`i'] > 1e-12*`mecmx'  continue
+		forvalues j = 1/`=rowsof(`V')' {
+			matrix `V'[`i',`j'] = 0
+			matrix `V'[`j',`i'] = 0
+			}
+		}
+	matrix rownames `V' = `: rowfullnames e(V)'
+	matrix colnames `V' = `: colfullnames e(V)'
+	ereturn repost V = `V'
 end
 
 capture program drop _mec_nenote
@@ -5594,6 +5624,43 @@ program define _mec_mcadj
 	local mcpc : list posof "pvalue" in mccols
 	local mclc : list posof "ll" in mccols
 	local mcuc : list posof "ul" in mccols
+	*holm: each set's p-values in order times m, m-1, ..., with the running maximum
+	if "`mcmeth'" == "holm" & `mcpc' > 0 {
+		tempname P h
+		matrix `P' = _mlincom[1...,`mcpc']
+		local mcr0 = 0
+		forvalues rr = 1/`=rowsof(_mlincom)' {
+			if _mlincom[`rr',1] == .z  continue
+			local ++mcr0
+			local mcrow`mcr0' `rr'
+			}
+		local mcids ""
+		foreach q of local mcks {
+			local id : list posof "`mcfam`q''" in mcids
+			if !`id' {
+				local mcids `mcids' `mcfam`q''
+				local id : word count `mcids'
+				}
+			local mcset`id' `mcset`id'' `mcrow`q''
+			}
+		forvalues id = 1/`: word count `mcids'' {
+			local mcm : word count `mcset`id''
+			if `mcm' < 2  continue
+			foreach rq of local mcset`id' {
+				if missing(`P'[`rq',1])  continue
+				scalar `h' = 0
+				foreach rj of local mcset`id' {
+					if !(`P'[`rj',1] <= `P'[`rq',1])  continue
+					local mcpos = 1
+					foreach rk of local mcset`id' {
+						if `P'[`rk',1] < `P'[`rj',1]  local ++mcpos
+						}
+					scalar `h' = max(`h', (`mcm' - `mcpos' + 1)*`P'[`rj',1])
+					}
+				matrix _mlincom[`rq',`mcpc'] = min(1, `h')
+				}
+			}
+		}
 	local mcr0 = 0
 	forvalues rr = 1/`=rowsof(_mlincom)' {
 		if _mlincom[`rr',1] == .z  continue
@@ -5608,11 +5675,11 @@ program define _mec_mcadj
 		if `mcpc' > 0 {
 			if !missing(_mlincom[`rr',`mcpc']) {
 				if "`mcmeth'" == "bonferroni"  matrix _mlincom[`rr',`mcpc'] = min(1, `mcm'*_mlincom[`rr',`mcpc'])
-				else  matrix _mlincom[`rr',`mcpc'] = 1 - (1 - _mlincom[`rr',`mcpc'])^`mcm'
+				else if "`mcmeth'" == "sidak"  matrix _mlincom[`rr',`mcpc'] = 1 - (1 - _mlincom[`rr',`mcpc'])^`mcm'
 				}
 			}
 		if `mclc' > 0 & `mcuc' > 0 {
-			if "`mcmeth'" == "bonferroni"  local mcaa = `mca'/`mcm'
+			if inlist("`mcmeth'", "bonferroni", "holm")  local mcaa = `mca'/`mcm'
 			else  local mcaa = 1 - (1 - `mca')^(1/`mcm')
 			*the half-width grows by the ratio of critical values (t with the df lincom used, else normal)
 			if missing(`mcdf')  local mcf = invnormal(1 - `mcaa'/2) / invnormal(1 - `mca'/2)
@@ -5630,6 +5697,20 @@ program define _mec_mcadj
 			}
 		}
 
+end
+
+capture program drop _mec_mcnote
+program define _mec_mcnote
+*mcompare(): the note under the table, also on replay
+	version 16.0
+	args mcmeth mcadj
+	di ""
+	local mcml = cond("`mcmeth'" == "bonferroni", "Bonferroni", "Sidak")
+	local mcnt "p-values (and CIs) of the contrasts are `mcml'-adjusted"
+	if "`mcmeth'" == "holm"  local mcnt "p-values of the contrasts are Holm-adjusted and CIs are Bonferroni-adjusted (Holm's method has no CIs)"
+	if `mcadj' == 1  di as text "NOTE: `mcnt' within each variable and model; the Difference rows are adjusted as a set of their own."
+	else  di as text "NOTE: {opt mcompare()} adjusts the contrasts of a nominal variable with " /*
+		*/ "three or more categories; there are none here, so nothing was adjusted."
 end
 
 capture program drop _mec_rrrow

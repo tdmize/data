@@ -1129,3 +1129,69 @@ The banner and e(suest2_version) move to 1.4.1.
 The 36-suite regression passed 36 / 36 on Stata 19.5 (runner v2.11), and so did every gate of the
 rev89 battery (v2.38, 94 gates; gate 101 as v1_1, 42 / 0); the help examples passed 232 / 0.
 Distribution-Date 20261121.
+
+## suest2.ado 1.5.0, suest2_p.ado 0.1.99, suest2_margins.ado 0.1.82, _mec_canonical.ado 1.9.0 -- 01dec2026
+
+**Plain `xtgee` models.** suest2 now combines `xtgee` models whose family and link match one of the
+population-averaged commands it supports: Gaussian and identity (`xtreg, pa`); binomial with logit,
+probit or cloglog (`xtlogit`, `xtprobit`, `xtcloglog`, pa); Poisson and log (`xtpoisson, pa`); and
+negative binomial and log (`xtnbreg, pa`). It refused every plain `xtgee`, r(322). A plain `xtgee` fit
+posts no e(cmd2), so _mec_canonical now names it after the matching command from e(family) and e(link),
+and suest2 treats it as that model: coefficients, covariance, margins and mecompare rows equal those of
+the same models fit with the pa commands. Any other family and link is refused, r(322), with
+a message that names them. Found in the suest R audit.
+
+**`pr fixedasf` after `ivprobit`; `fixedasf` after `ivtobit`.** `margins, predict(model(m) pr fixedasf)`
+gives the probability at the structural equation's linear prediction, as `predict, pr fixedasf` does
+after `ivprobit` itself; after `ivtobit`, `ystar()`, `e()` and `pr()` with `fixedasf` work the same way.
+Both equal `margins` after the model alone with `vce(robust)` (estimates to 1e-8), and the `ivprobit`
+results equal R's. Found in the suest R audit.
+
+**The average structural function after `ivprobit` and `ivtobit`.** `pr` after `ivprobit`, and `pr()`,
+`e()` and `ystar()` without `fixedasf` after `ivtobit`, were refused. `margins` now takes them from each
+model's own `margins`, which holds the first-stage residuals at their observed values when it changes a
+covariate, with the system's covariance; `predict` gives them from the model's own `predict`. Evaluated
+on the system, `margins` would let the residuals move with the covariate; `dydx()` measured 30 to 40
+percent too small that way. Each equals `margins` after the model alone with `vce(robust)`: the margins,
+`dydx()`, `at()`, their standard errors, and mecompare's rows. Found while checking the table of
+statistics against Stata (probe_gaps_v1_0, v1_1).
+
+**More prediction statistics.** suest2 refused statistics that `margins` accepts after the model alone.
+It now gives them: `ir`, `pr(#)` and `pr(#,#)` after `poisson`, `nbreg`, `zip` and `zinb`, and `pr`
+(the probability of a zero from the inflation part) after `zip` and `zinb`; `sigma` after `hetprobit`;
+`cvariance` and `xbscale` after `betareg`; `pr()`, `e()` and `ystar()` after `truncreg` and `heckman`;
+`p10`, `p01`, `p00`, `pmarg1`, `pmarg2`, `pcond1`, `pcond2`, `xb1` and `xb2` after `biprobit` (before,
+only the joint probability); `mean` and `median` with `time` or `lntime`, and `hr`, after `streg`; `hr`
+after `stcox`; and `xb` after `melogit`, `meprobit`, `mecloglog`, `mepoisson`, `menbreg`, `meologit`,
+`meoprobit` and `meglm`. Stata's own names now work where suest2 had its own: `pr(a,b)` and `e(a,b)`
+after `tobit`, `intreg` and `ivtobit` (beside `prrange()` and `expected()`), `cm` after `fracreg`,
+`cmean` after `betareg`, `p11` after `biprobit`, and `eta` after `glm`. Each equals `margins` after the
+model alone with `vce(robust)` (beside a multilevel model, with `vce(cluster)` on its groups, as the
+system clusters): the margins, `dydx()`, their standard errors, a factor `at()`, and mecompare's rows.
+For `hr`, `margins` differentiates directly, as it does after `streg` alone: its usual shortcut moves
+each equation through its constant, which the hazard ratio leaves out, and gave standard errors of zero.
+Found while writing a table of each model's default prediction and checking it against Stata
+(probe_predstats_v1_0, probe_gaps_v1_0, v1_1).
+
+**`surv` and `hazard` after `streg`.** `margins` refuses them after `streg` alone, r(498): they depend on
+the observed survival time, the outcome (`hazard` does not after the exponential, and `margins` gives
+it). After suest2 they ran; `margins` now refuses them as after `streg` alone, r(322), and gives
+`hazard` after the exponential. `predict` still gives them. `density` after `streg`, which suest2's
+message offered but `streg` does not have, is refused with the message.
+
+**The message about models without a model-based covariance.** It named only the last such model and
+called it the first; it now names every one ("affected models: G1 G2"). Found in the suest R audit.
+
+**`pr(#)` and `pr(a,b)` with `legacy`.** `predict(model(m) pr(0,.) legacy)` passed `pr0()` to the
+model's own `predict`, which has no such option; it now passes `pr()`.
+
+Gate 102 (`test_audit_fixes_gate102_v1_8`): PASSED 164 / 0. Gate 103 (`test_predstats_gate103_v1_5`): PASSED
+310 / 0. Gate 32 (`test_suest2_ivpair_gate32_v1_2`): PASSED 28 / 0.
+
+The 36-suite regression passed 36 / 36 on Stata 19.5 (runner v2.12), and so did every gate of the rev90
+battery (v2.41, 96 gates); the help examples passed 232 / 0. Distribution-Date 20261202.
+
+Help: plain `xtgee` in the list of panel models; the first sentence on `margins` says that a bare
+`margins` gives each model's default prediction, the one `margins` gives after that model alone, except
+after `stcox`; a paragraph and example for `fixedasf` after `ivprobit` and `ivtobit`. The banner and
+e(suest2_version) move to 1.5.0.
