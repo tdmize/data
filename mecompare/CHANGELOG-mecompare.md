@@ -5,6 +5,16 @@ mecompare` printed all 87 of these lines (surface gate v1.1, cell
 1.mecompare); the `.ado` now carries one banner line, matching
 `meinequality.ado` and `totalme.ado`.
 
+## metest.sthlp -- 14dec2026, help only
+
+The "Scaling by a literal value" example (`metest 1 * #10`, ten times the effect of age) is replaced by
+two, the owner's code, at the end of the Examples, since each fits its own model: after `logit`, the
+marginal effects on the probability in percentage points (`metest 1 * #100`); after `reg`, the
+marginal effects in standard deviations of the outcome, as a measure of effect size
+(`global sd_wage = r(sd)`, then `metest 1 / #$sd_wage`). Eleven `{stata}` lines replace one, so the
+help-examples gate is regenerated as `test_help_examples_v1_29`. metest.ado is unchanged (0.6.0).
+Distribution-Date 20261214.
+
 ## v1.16.0 -- 02dec2026, mcompare(holm); uncentered effects after xtreg, fe
 
 **`mcompare(holm)`.** Holm's step-down adjustment joins `bonferroni` and `sidak`. Within each set (a

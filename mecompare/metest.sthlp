@@ -1,5 +1,5 @@
 {smcl}
-{* 2026-12-02 Trenton D Mize -- matches metest v0.6.0}{...}
+{* 2026-12-14 Trenton D Mize -- matches metest v0.6.0}{...}
 {title:Title}
 
 {p2colset 5 16 16 1}{...}
@@ -243,10 +243,6 @@ the average, which makes it the number two rather than ME 2:{p_end}
 {phang2}{stata metest 1 / 2: metest 1 / 2}{p_end}
 {phang2}{stata metest (1 + 2) / #2: metest (1 + 2) / #2}{p_end}
 
-{pstd}Scaling by a literal value -- the effect of a 10-year change in
-age:{p_end}
-{phang2}{stata metest 1 * #10: metest 1 * #10}{p_end}
-
 {pstd}Equality tests, including a joint test and two constraints at once:{p_end}
 {phang2}{stata metest 1 = 2: metest 1 = 2}{p_end}
 {phang2}{stata metest 1 = 2 = 3: metest 1 = 2 = 3}{p_end}
@@ -275,6 +271,23 @@ across three ages:{p_end}
 {phang2}{stata metest 1/3, pwcompare rownames("age 35" "age 40" "age 45") mcompare(bonferroni): metest 1/3, pwcompare rownames("age 35" "age 40" "age 45") mcompare(bonferroni)}{p_end}
 {phang2}{stata metest 1 2 3, sequential: metest 1 2 3, sequential}{p_end}
 {phang2}{stata metest 2 1 3, reference: metest 2 1 3, reference}{p_end}
+
+{pstd}Scaling by a literal value -- marginal effects on a probability in
+percentage points:{p_end}
+{phang2}{stata sysuse nlsw88, clear: sysuse nlsw88, clear}{p_end}
+{phang2}{stata logit union i.married age i.race, vce(robust): logit union i.married age i.race, vce(robust)}{p_end}
+{phang2}{stata mecompare married age, amount(sd): mecompare married age, amount(sd)}{p_end}
+{phang2}{stata metest 1 * #100: metest 1 * #100}{p_end}
+{phang2}{stata metest 2 * #100: metest 2 * #100}{p_end}
+
+{pstd}And marginal effects from a linear model in standard deviations of
+the outcome, as a measure of effect size:{p_end}
+{phang2}{stata reg wage i.married age i.race: reg wage i.married age i.race}{p_end}
+{phang2}{stata sum wage if e(sample): sum wage if e(sample)}{p_end}
+{phang2}{stata global sd_wage = r(sd): global sd_wage = r(sd)}{p_end}
+{phang2}{stata mecompare married age, amount(trimrange): mecompare married age, amount(trimrange)}{p_end}
+{phang2}{stata metest 1 / #$sd_wage: metest 1 / #$sd_wage}{p_end}
+{phang2}{stata metest 2 / #$sd_wage: metest 2 / #$sd_wage}{p_end}
 
 {marker other}
 {title:Use after other commands}
