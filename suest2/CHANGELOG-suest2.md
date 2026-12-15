@@ -1195,3 +1195,22 @@ Help: plain `xtgee` in the list of panel models; the first sentence on `margins`
 `margins` gives each model's default prediction, the one `margins` gives after that model alone, except
 after `stcox`; a paragraph and example for `fixedasf` after `ivprobit` and `ivtobit`. The banner and
 e(suest2_version) move to 1.5.0.
+
+## suest2_p.ado 0.2.0, suest2.sthlp -- 14dec2026
+
+**`expression()`.** A formula of one model's predictions, written as in `margins, expression()`: each
+`predict()` inside it is that model's prediction on the system coefficients, as `twopart()` computes its two
+parts, e.g. `predict(model(ZINB) expression(50*(predict(n) - 1 + predict(pr(0)))))`. `model()` inside the
+formula is refused. One `margins` call can hold several such `predict()` columns, and the difference of two
+columns equals one `margins, expression()` on the system. mecompare 1.17.0's `expression()` uses it.
+
+**`duan` and `normal` on their own.** After `regress` of the log of an outcome, `predict(model(LnY) duan)` is
+exp(xb) times the smearing factor `e(suest2_duan#)`, and `normal` is exp(xb + s2/2); before, both went only
+with `twopart()`. They can be used inside a formula, as in `expression(predict(duan) - 1)`.
+
+Each equals `margins, expression()` on the system written with `model()` (the margins and their
+covariance), and the estimates equal the model alone (probe_expression_v1_2: PASSED 36 / 0). Gate 106
+(`test_expression_gate106_v1_2`): PASSED 121 / 0. The 36-suite regression: 36 / 36; battery rev91 (99
+gates): all PASSED.
+
+Help: a paragraph and two `margins` lines after the two-part paragraph. Distribution-Date 20261214.

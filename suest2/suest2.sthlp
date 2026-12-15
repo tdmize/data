@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 1.5.0  30nov2026}{...}
+{* *! version 1.5.0  14dec2026}{...}
 {vieweralsosee "suest" "help suest"}{...}
 {vieweralsosee "margins" "help margins"}{...}
 {vieweralsosee "predict" "help predict"}{...}
@@ -297,6 +297,15 @@ retransformation:
 
 {phang2}{cmd:. margins, dydx(x) predict(twopart(Any Amount))}{p_end}
 {phang2}{cmd:. margins, dydx(x) predict(twopart(Any LnAmount) duan)}{p_end}
+
+{pstd}
+{cmd:expression()} gives a formula of one model's predictions, written as in
+{cmd:margins, expression()}; inside it, {cmd:predict()} is that model's prediction.
+After {cmd:regress} of the log of an outcome, {cmd:duan} and {cmd:normal} give the
+mean of the outcome:
+
+{phang2}{cmd:. margins, dydx(x) predict(model(ZINB) expression(50*(predict(n) - 1 + predict(pr(0)))))}{p_end}
+{phang2}{cmd:. margins, dydx(x) predict(model(LnY) duan)}{p_end}
 
 {pstd}
 Every prediction is averaged over the {cmd:suest2} estimation sample, the

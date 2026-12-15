@@ -1,5 +1,5 @@
 {smcl}
-{* 2026-12-02 Trenton D Mize -- matches mecompare v1.16.0}{...}
+{* 2026-12-14 Trenton D Mize -- matches mecompare v1.17.0}{...}
 {title:Title}
 
 {p2colset 5 16 16 1}{...}
@@ -55,6 +55,7 @@ the models.{p_end}
 
 {syntab:Prediction}
 {synopt:{opt pred:ict(pred)}}the prediction {cmd:margins} should compute{p_end}
+{synopt:{opt expr:ession(spec)}}a formula of each model's predictions{p_end}
 {synopt:{opt time(#)}}effects on the probability of the event by time {it:#}, for {cmd:stcox} and {cmd:streg}{p_end}
 {synopt:{opt marginsopt(string)}}options passed to {cmd:margins} as typed{p_end}
 
@@ -567,6 +568,18 @@ weights; labeled {res}Unwgt Total ME Ineq.{txt}.{p_end}
 {p2col:{opt pred:ict(pred)}}the prediction {cmd:margins} should compute if 
 you want something other than the default for that model type; 
 see {help mecompare##predictopt:specifying the prediction} below.
+{p_end}
+
+{p2colset 5 18 19 0}
+{p2col:{opt expr:ession(spec)}}gives a model's prediction as a formula of its own
+predictions, written as in {cmd:margins, expression()}: inside the formula,
+{cmd:predict()} is that model's prediction. Give one part for each model,
+{it:(name: formula)}, as in
+{cmd:expression((ZINB: 50*(predict(n) - 1 + predict(pr(0)))) (LogOLS: predict(duan) - 1))};
+the other models keep their default prediction. With one model, the formula can be
+given alone. After {cmd:regress} of the log of an outcome, {cmd:predict(duan)} and
+{cmd:predict(normal)} are the mean of the outcome by Duan's smearing estimate and the
+normal-theory retransformation.
 {p_end}
 
 {p2colset 5 18 19 0}
@@ -1242,6 +1255,17 @@ syntax required for the regression model; optional for {cmdab:mecomp:are}.
 {phang} {stata "estimates store Pois":estimates store Pois} {p_end}
 
 {phang} {stata "mecompare ins_unins, models(Any Amount Pois) twopart(Any Amount)":mecompare ins_unins, models(Any Amount Pois) twopart(Any Amount)} {p_end}
+
+{pstd}{it:A two-part model and a regression of the log of the outcome, both in dollars}
+{p_end}
+
+{phang} {stata "generate double lnexp = ln(exp_tot + 1)":generate double lnexp = ln(exp_tot + 1)} {p_end}
+
+{phang} {stata "regress lnexp c.age i.female i.ins_unins, vce(robust)":regress lnexp c.age i.female i.ins_unins, vce(robust)} {p_end}
+
+{phang} {stata "estimates store LogOLS":estimates store LogOLS} {p_end}
+
+{phang} {stata "mecompare ins_unins, models(Any Amount LogOLS) twopart(Any Amount) expression((LogOLS: predict(duan) - 1)) decimals(0)":mecompare ins_unins, models(Any Amount LogOLS) twopart(Any Amount) expression((LogOLS: predict(duan) - 1)) decimals(0)} {p_end}
 
 {pstd}{it:A Cox model and a Weibull model: effects on the probability of death by month 10}
 {p_end}

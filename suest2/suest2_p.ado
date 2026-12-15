@@ -1,11 +1,11 @@
-*! version 0.1.99  01dec2026  | history: CHANGELOG-suest2.md (repo)
+*! version 0.2.0  14dec2026  | history: CHANGELOG-suest2.md (repo)
 program define suest2_p
     version 16
     if "`e(cmd)'" == "suest2_cox" {
         suest2_cox_p `0'
         exit
     }
-    syntax newvarname [if] [in] [, MODEL(string) XB XB0 SUESTXB PR PCR PU0 N NU0 IRU0 PR0(string) PRRange(string asis) MU RATE MEAN MEDIAN SURV HAZARD DENSITY DISTRIBUTION ETA MARGINAL FIXEDonly CONDITIONAL(string) NOOFFset OUTcome(string) YStar(string asis) EXPECTed(string asis) XBSEL PSEL YCOND YEXPECTED MILLS NSHAZARD DEFAULT LEGACY TWOPART(string) DUAN NORMal FIXEDASF *]
+    syntax newvarname [if] [in] [, MODEL(string) XB XB0 SUESTXB PR PCR PU0 N NU0 IRU0 PR0(string) PRRange(string asis) MU RATE MEAN MEDIAN SURV HAZARD DENSITY DISTRIBUTION ETA MARGINAL FIXEDonly CONDITIONAL(string) NOOFFset OUTcome(string) YStar(string asis) EXPECTed(string asis) XBSEL PSEL YCOND YEXPECTED MILLS NSHAZARD DEFAULT LEGACY TWOPART(string) DUAN NORMal FIXEDASF EXPRession(string asis) *]
 
     if "`e(cmd)'" != "suest2" {
         di as err "suest2 estimation results not found"
@@ -15,7 +15,7 @@ program define suest2_p
     // Two-part prediction: the first model's probability times the second model's mean
     if `"`twopart'"' != "" {
         local badopt 0
-        foreach opt in model xb xb0 suestxb pr pcr pu0 n nu0 iru0 mu rate mean median surv hazard density distribution eta marginal fixedonly conditional outcome ystar expected prrange xbsel psel ycond yexpected mills nshazard default legacy fixedasf {
+        foreach opt in model xb xb0 suestxb pr pcr pu0 n nu0 iru0 mu rate mean median surv hazard density distribution eta marginal fixedonly conditional outcome ystar expected prrange xbsel psel ycond yexpected mills nshazard default legacy fixedasf expression {
             if `"``opt''"' != "" local badopt 1
         }
         if trim(`"`pr0'"') != "" | trim(`"`options'"') != "" local badopt 1
@@ -83,9 +83,44 @@ program define suest2_p
         label variable `varlist' "Two-part prediction"
         exit
     }
-    if "`duan'`normal'" != "" {
-        di as err "{bf:duan} and {bf:normal} go with {bf:twopart()}"
-        exit 198
+    // expression(): a formula of one model's predictions, each predict() evaluated on the system coefficients
+    local others 0
+    foreach opt in xb xb0 suestxb pr pcr pu0 n nu0 iru0 mu rate mean median surv hazard density distribution eta marginal fixedonly conditional outcome ystar expected prrange xbsel psel ycond yexpected mills nshazard default legacy fixedasf {
+        if `"``opt''"' != "" local others 1
+    }
+    if trim(`"`pr0'"') != "" | trim(`"`options'"') != "" local others 1
+    if `"`expression'"' != "" {
+        if `others' | "`duan'`normal'" != "" {
+            di as err "{bf:expression()} may be combined only with {bf:model()} and {bf:nooffset}; put the predictions inside it"
+            exit 198
+        }
+        local ex `"`expression'"'
+        local gen ""
+        while strpos(`"`ex'"', "predict(") {
+            local p = strpos(`"`ex'"', "predict(")
+            local pre = substr(`"`ex'"', 1, `p' - 1)
+            local ex = substr(`"`ex'"', `p' + 8, .)
+            local d 1
+            local i 0
+            while `d' & `i' < strlen(`"`ex'"') {
+                local ++i
+                local c = substr(`"`ex'"', `i', 1)
+                local d = `d' + ("`c'" == "(") - ("`c'" == ")")
+            }
+            local po = substr(`"`ex'"', 1, `i' - 1)
+            local ex = substr(`"`ex'"', `i' + 1, .)
+            if ustrregexm(`"`po'"', "(^| )mod[a-z]*\(") {
+                di as err "{bf:expression()} is a formula of one model's predictions; leave {bf:model()} out of its {bf:predict()}"
+                exit 198
+            }
+            tempvar t
+            quietly suest2_p double `t' `if' `in', model(`model') `po' `nooffset'
+            local gen `"`gen'`pre'`t'"'
+        }
+        quietly generate `typlist' `varlist' = `gen'`ex' `if' `in'
+        local lab = substr(`"`expression'"', 1, 80)
+        label variable `varlist' `"`lab'"'
+        exit
     }
 
     local names `"`e(names)'"'
@@ -112,6 +147,36 @@ program define suest2_p
             di as err "available models: `names'"
             exit 198
         }
+    }
+
+    // duan, normal: a regress model of the log of an outcome, retransformed by the smearing factor or by exp(s2/2)
+    if "`duan'`normal'" != "" {
+        if "`duan'" != "" & "`normal'" != "" {
+            di as err "specify {bf:duan} or {bf:normal}, not both"
+            exit 198
+        }
+        if `others' {
+            di as err "{bf:duan} and {bf:normal} are predictions of their own; combine them only with {bf:model()} and {bf:nooffset}"
+            exit 198
+        }
+        if `"`e(suest2_cmd`imodel')'"' != "regress" {
+            di as err "{bf:duan} and {bf:normal} need a {bf:regress} model of the log of the outcome; {bf:`model'} is a {bf:`e(suest2_cmd`imodel')'} model"
+            exit 198
+        }
+        if "`duan'" != "" & missing(e(suest2_duan`imodel')) {
+            di as err "the smearing constant of {bf:`model'} could not be computed"
+            exit 198
+        }
+        if "`normal'" != "" & missing(e(suest2_resvar`imodel')) {
+            di as err "the residual variance of {bf:`model'} could not be computed"
+            exit 198
+        }
+        tempvar t
+        quietly suest2_p double `t' `if' `in', model(`imodel') xb `nooffset'
+        if "`duan'" != "" quietly generate `typlist' `varlist' = exp(`t') * e(suest2_duan`imodel') `if' `in'
+        else quietly generate `typlist' `varlist' = exp(`t' + e(suest2_resvar`imodel') / 2) `if' `in'
+        label variable `varlist' "Retransformed mean (`duan'`normal')"
+        exit
     }
 
     if "`legacy'" != "" {

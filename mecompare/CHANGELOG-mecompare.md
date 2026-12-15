@@ -5,6 +5,42 @@ mecompare` printed all 87 of these lines (surface gate v1.1, cell
 1.mecompare); the `.ado` now carries one banner line, matching
 `meinequality.ado` and `totalme.ado`.
 
+## v1.17.0 -- 14dec2026, expression(): a formula of each model's predictions
+
+**`expression()`.** A new option gives a model's prediction as a formula of its own predictions, written as
+in `margins, expression()`, with one part for each model, `(name: formula)`, as `nlcom` names its parts. The
+models not named keep their default prediction, and two-part pairs their two-part prediction; with one
+model the formula may be given alone. One call can so compare, e.g., dollars from a zero-inflated model of
+$50 bins (`50*(predict(n) - 1 + predict(pr(0)))`), from a regression of ln(y + 1) (`predict(duan) - 1`), and
+from a two-part model, with Difference rows or `metest` for each cross-model difference, and ratio rows
+(headed Ratio) whose differences `metest` tests. Each formula model gets `predict(model(name)
+expression(formula))` (suest2_p 0.2.0); with one model the call goes through suest2, as `time()` does. Each
+model's rows equal the model alone with `marginsopt(expression())`; calls without `expression()` are
+unchanged. Refused: a name not in `models()`, a formula on a model of a two-part pair, a formula without
+`predict()` or with `model()` in it, two formulas for one model, a formula alone with two or more models,
+multilevel models, `mi estimate` results, and `expression()` with `predict()`, `groups`, `time()`,
+`ownsample`, `engine(gsem)`, or `expression()` in `marginsopt()`; `twopart()` with one model stays refused,
+with or without `expression()`. A first build ran `models(Any) twopart(Any Amount)` as a one-model call and
+ignored `twopart()`; battery gate 97 caught it before release. Gate 106 (`test_expression_gate106_v1_2`):
+PASSED 121 / 0. Battery rev91 (99 gates, `run_rev91_battery` v2.44): all PASSED.
+
+Help: the option in the synopsis and its entry after `predict()`; an example with a two-part model and a
+regression of the log of the outcome (MEPS), in whole dollars with `decimals(0)`. Help examples
+(`test_help_examples_v1_31`): PASSED 246 / 246.
+
+## v1.16.1 -- 14dec2026, rratios heading under expression()
+
+**`rratios` under `marginsopt(expression())`.** The ratio rows are now headed Ratio. They were headed
+Risk ratio whenever the expression's text contained `pr(` (e.g., `predict(pr(0))` after `zinb`), though
+an expression need not be a probability; mecompare cannot tell what an expression computes, so every
+expression gets the neutral heading. The ratios are unchanged; the names `store()` gives the ratio rows
+carry the heading and change with it. Without `expression()` nothing changes: a probability prediction,
+including `predict(pr(0))` through `predict()`, is still headed Risk ratio. Found in the two-part article
+work (`zinb`, `expression(50*(predict(n) - 1 + predict(pr(0))))`). Gate 105
+(`test_rratios_expr_gate105`): PASSED 74 / 0.
+
+Help: no change.
+
 ## metest.sthlp -- 14dec2026, help only
 
 The "Scaling by a literal value" example (`metest 1 * #10`, ten times the effect of age) is replaced by

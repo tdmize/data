@@ -3,7 +3,7 @@
 *******************
 
 capture program drop mecompare
-*! mecompare v1.16.0 Trenton Mize 2026-12-02  | history: CHANGELOG-mecompare.md (repo)
+*! mecompare v1.17.0 Trenton Mize 2026-12-14  | history: CHANGELOG-mecompare.md (repo)
 
 program define mecompare, eclass 
 	version 16.0
@@ -122,7 +122,7 @@ program define mecompare, eclass
 		STORE(name) BY(string) OVER(string) PWCompare MCOMPare(string) MEINEQuality(string) ///
 		PREDict(string) ENGine(string) ///
 		TOTALme(string) MARGINSopt(string asis) ATMeans cochange(string) ///
-		LABWidth(numlist integer) STATWidth(numlist integer) RRatios TWOPart(string) OWNsample TIME(numlist max=1 >0)]  
+		LABWidth(numlist integer) STATWidth(numlist integer) RRatios TWOPart(string) OWNsample TIME(numlist max=1 >0) EXPRession(string asis)]  
 	if `mecgrpon' == 1  local groups "groups"
 *twopart: the parts named in twopart(), else models() in pairs; duan or normal
 	local mectpm ""
@@ -130,6 +130,7 @@ program define mecompare, eclass
 		local mecx = "`groups'`predict'" != "" | lower(strtrim("`engine'")) == "gsem" | strpos(lower(`"`marginsopt'"'), "expression(") > 0
 		_mec_tpopt `mecx' `"`models'"' `"`twopart'"'
 		}
+	if `"`expression'"' != ""  _mec_exopt `"`expression'"' "`groups'`predict'`time'`ownsample'" `"`engine'"' `"`marginsopt'"'
 	if `"`cochange'"' != "" {
 		_mec_ccvars `cochange', focal(`varlist')
 		local varlist "`varlist' `ccvl'"
@@ -889,13 +890,14 @@ else if `inpos' > 0 {
 
 } // End of looping through each of the models
 
-*twopart: check each pair; the other models keep their own prediction
-if "`twopart'" != "" {
+*twopart, expression(): check each pair and each formula; the other models keep their own prediction
+if "`twopart'`mecex'" != "" {
 	local mectl ""
 	forvalues j = 1/`nummods' {
-		local mectl `"`mectl' `"`mod`j''"' `"`cmd`j''"' `mod`j'samp' `"`dv`j''"' `mecml`j''"'
+		local mectl `"`mectl' `"`mod`j''"' `"`cmd`j''"' `mod`j'samp' `"`dv`j''"' `mecml`j'' `mod`j'cats'"'
 		}
-	_mec_tpchk `twopart' `"`mectpm'"' `ismi' `mectl'
+	if "`twopart'" != ""  _mec_tpchk `twopart' `"`mectpm'"' `ismi' `mectl'
+	if "`mecex'" != ""  _mec_exchk `"`mecexl'"' `"`mectpm'"' "`twopart'" `ismi1' `mectl'
 	}
 
 *With two or more models and no weight given, inherit the models' weight (all must agree)
@@ -1212,7 +1214,7 @@ else {
 
 capture estimates drop `mecalt'
 est 	store `mecsys'
-if "`twopart'" != ""  local mecmdall `"`e(marginsdefault)'"'
+if "`mecunits'" != ""  local mecmdall `"`e(marginsdefault)'"'
 *A heterogeneous suest2 system labels every model by equation (the specialized stripe)
 if "`engine'" != "gsem" & "`e(suest2_mehetero)'" == "1"  local s2spec1 = 1
 
@@ -1282,13 +1284,13 @@ if "`groups'" == "" & "`twopart'" == "" {
 
 }	// End of multi-model-specific options
 
-*twopart: each pair of models is one two-part model from here on; the other models keep their own prediction
-if "`twopart'" != "" {
+*twopart, expression(): each pair of models is one two-part model from here on; the other models keep their own prediction
+if "`mecunits'`twopart'" != "" {
 	local mectl ""
 	forvalues j = 1/`nummods' {
 		local mectl `"`mectl' `"`mod`j''"' `N`j'' `"`dv`j'name'"' `"`cmd`j''"' `"`list_ivs`j''"' `"`mecfull`j''"' `"`fvivs`j''"' `mod`j'cats' `"`s2spec`j''"' `mod`j'samp'"'
 		}
-	_mec_tpunits "`mecunits'" `"`mecmdall'"' "`mod1name'" "`mod2name'" "`rkeyD'" `mectl'
+	_mec_tpunits "`mecunits'" `"`mecmdall'"' "`mod1name'" "`mod2name'" "`rkeyD'" `"`mecexl'"' `mectl'
 	}
 
 *After svy, subpop(), the effects and the quantities taken from the data are over the subpopulation (margins alone uses the whole sample)
@@ -2259,8 +2261,9 @@ if "`predict'" != "" {
 		}
 	}
 
-*twopart: a two-part prediction for each pair; the other models their own default prediction
-if "`twopart'" != ""  local predspec `"`mectpps'"'
+*twopart, expression(): a two-part prediction for each pair, a formula's for each formula model, the others their default
+if "`mecunits'" != ""  local predspec `"`mectpps'"'
+if "`mecex'" != "" & `nummods' == 1  _mec_exone `"`mecexl'"' "`cmdqui'" "`commands'" `ismi' "`mod1'" "`mod1lab'"
 *time(): one model also goes through suest2; stcox and streg rows on the probability of the event by the time
 if "`time'" != ""  _mec_timepred `time' `nummods' "`cmdqui'" "`commands'" "`mectst'" `mod1' `mecmodlist'
 
@@ -2310,8 +2313,8 @@ if `mod1cats' > 1 {
 		}
 	}
 
-*twopart: a pair's prediction is the expected outcome, the first part's probability times the second part's mean
-if "`twopart'" != "" {
+*twopart, expression(): a pair's prediction is the expected outcome (the first part's probability times the second part's mean); a formula's, the formula
+if "`mecunits'" != "" {
 	forvalues j = 1/`nummods' {
 		if "`mectpl`j''" != ""  local plab`j' "`mectpl`j''"
 		}
@@ -2321,8 +2324,8 @@ forvalues j = 1/`nummods' {
 	if "`time'" != "" & "`s2spec1'" == "1" & inlist("`plab`j''", "", "Default prediction for each model")  local plab`j' "Default prediction"
 	}
 
-*rratios: probabilities give risk ratios; other predictions a ratio
-local rrlab = cond(ustrregexm(`"`plab1'"', "Pr\(|probab", 1), "Risk ratio", "Ratio")
+*rratios: probabilities give risk ratios; other predictions and expressions a ratio
+local rrlab = cond(`"`mecexpr'`mecex'"' == "" & ustrregexm(`"`plab1'"', "Pr\(|probab", 1), "Risk ratio", "Ratio")
 
 *ownsample: each model's margins over its own sample, posted under the names margins gives without over()
 if "`ownsample'" != ""  _mec_ownpost, pat(`mecpat') ncat(`mod1cats') names(`mecmodlist') w(`sdwspec') samp(`mec_sample')
@@ -3922,7 +3925,7 @@ local mecsl ""
 forvalues j = 1/`nummods' {
 	local mecsl `"`mecsl' "`mod`j''" "`cmd`j''""'
 	}
-_mec_survnote `"`predict'"' `"`mecexpr'"' "`time'" `nummods' `mecsl'
+_mec_survnote `"`predict'"' `"`mecexpr'`mecex'"' "`time'" `nummods' `mecsl'
 if `"`mecsubspec'"' != "" {
 	local mecsm = cond(`nummods' == 1, "model was", "models were")
 	di ""
@@ -4263,7 +4266,7 @@ program define _mec_tpchk
 	local models ""
 	while `"`0'"' != "" {
 		local ++n
-		foreach x in mod cmd samp dv ml {
+		foreach x in mod cmd samp dv ml ca {
 			gettoken `x'`n' 0 : 0
 			}
 		local models `models' `mod`n''
@@ -4347,6 +4350,7 @@ program define _mec_tpunits
 	gettoken m1n 0 : 0
 	gettoken m2n 0 : 0
 	gettoken rD 0 : 0
+	gettoken ex 0 : 0
 	if "`units'" == "" {
 		di as err "{opt twopart} needs at least two models in {opt models( )}: a two-part model's first part and its second part."
 		exit 198
@@ -4402,7 +4406,17 @@ program define _mec_tpunits
 			c_local mectpl`u' ""
 			local rk`u' = strtoname(substr("`mod`t''", 1, 28))
 			local p ""
+			local r `"`ex'"'
+			while `"`r'"' != "" {
+				gettoken k r : r
+				gettoken v r : r
+				if "`k'" == "`mod`t''" {
+					local p `"predict(model(`mod`t'') expression(`v'))"'
+					c_local mectpl`u' `"`v'"'
+					}
+				}
 			local r `"`md'"'
+			if `"`p'"' != ""  local r ""
 			while `"`r'"' != "" {
 				gettoken k r : r, bind
 				if strpos(`"`k'"', "predict(model(`mod`t''))") == 1 | strpos(`"`k'"', "predict(model(`mod`t'') ") == 1  local p `"`p' `k'"'
@@ -4426,6 +4440,141 @@ program define _mec_tpunits
 		c_local mod2lab ""
 		c_local rkey2 ""
 		}
+end
+
+capture program drop _mec_exopt
+program define _mec_exopt
+*expression(): a (name: formula) part for each model, or one formula alone; refuses what sets the prediction otherwise
+	version 16.0
+	gettoken ex 0 : 0
+	gettoken x 0 : 0
+	gettoken eng 0 : 0
+	gettoken mo 0 : 0
+	if "`x'" != "" | lower(strtrim(`"`eng'"')) == "gsem" | strpos(lower(`"`mo'"'), "expression(") {
+		di as err "{opt expression()} sets each model's prediction, so it cannot be combined with {opt predict()}, " /*
+		*/ "{opt groups}, {opt time()}, {opt ownsample}, {opt engine(gsem)}, or {opt expression()} in {opt marginsopt()}."
+		exit 198
+		}
+	local ex = strtrim(`"`ex'"')
+	local l ""
+	local names ""
+	if !ustrregexm(`"`ex'"', "^\( *[A-Za-z_][A-Za-z0-9_]* *:")  local l `"`"."' `"`ex'"'"'
+	else {
+		while `"`ex'"' != "" {
+			gettoken p ex : ex, match(par)
+			if "`par'" != "(" | !ustrregexm(`"`p'"', "^ *([A-Za-z_][A-Za-z0-9_]*) *:(.*)$") {
+				di as err "{opt expression()} takes a part for each model, (name: formula), as in " /*
+				*/ "{cmd:expression((ZINB: 50*(predict(n) - 1 + predict(pr(0)))) (LogOLS: predict(duan) - 1))}."
+				exit 198
+				}
+			local nm = ustrregexs(1)
+			local f = strtrim(ustrregexs(2))
+			if `: list nm in names' {
+				di as err "{bf:`nm'} has two formulas in {opt expression()}."
+				exit 198
+				}
+			local names `names' `nm'
+			local l `"`l' `"`nm'"' `"`f'"'"'
+			local ex = strtrim(`"`ex'"')
+			}
+		}
+	local r `"`l'"'
+	while `"`r'"' != "" {
+		gettoken nm r : r
+		gettoken f r : r
+		if !strpos(`"`f'"', "predict(") | ustrregexm(`"`f'"', "predict\([^()]*mod[a-z]*\(") {
+			di as err "A formula in {opt expression()} is made of its own model's predictions, as in " /*
+			*/ "{cmd:50*(predict(n) - 1 + predict(pr(0)))}: it needs a {cmd:predict()}, and {cmd:model()} is left out."
+			exit 198
+			}
+		}
+	c_local mecexl `"`l'"'
+	c_local mecex 1
+end
+
+capture program drop _mec_exchk
+program define _mec_exchk
+*expression(): each formula names a model of models() outside the two-part pairs; every model single-level; a formula gives one quantity
+	version 16.0
+	gettoken l 0 : 0
+	gettoken tpm 0 : 0
+	gettoken tp 0 : 0
+	gettoken ismi 0 : 0
+	if `ismi' == 1 {
+		di as err "{opt expression()} is not available with {cmd:mi estimate} results."
+		exit 198
+		}
+	local n = 0
+	local models ""
+	while `"`0'"' != "" {
+		local ++n
+		foreach x in mod cmd samp dv ml ca {
+			gettoken `x'`n' 0 : 0
+			}
+		local models `models' `mod`n''
+		if `ml`n'' != 0 {
+			di as err "With {opt expression()}, the models must be single-level models; " /*
+			*/ "{bf:`mod`n''} is a {cmd:`cmd`n''} model."
+			exit 198
+			}
+		}
+	if "`tp'" != "" & "`tpm'" == ""  local tpm "`models'"
+	while `"`l'"' != "" {
+		gettoken nm l : l
+		gettoken f l : l
+		if "`nm'" == "." {
+			di as err "With two or more models, name each formula's model in {opt expression()}, as in " /*
+			*/ "{cmd:expression((`mod1': }{it:formula}{cmd:) (`mod2': }{it:formula}{cmd:))}."
+			exit 198
+			}
+		local j : list posof "`nm'" in models
+		if `j' == 0 {
+			di as err "{bf:`nm'} is named in {opt expression()} but not in {opt models( )}."
+			exit 198
+			}
+		if `: list nm in tpm' {
+			di as err "{bf:`nm'} is a part of a two-part model, which keeps its two-part prediction; " /*
+			*/ "{opt expression()} gives formulas for the other models."
+			exit 198
+			}
+		c_local mod`j'cats 1
+		}
+	if "`tp'" == "" {
+		numlist "1/`n'"
+		c_local mecunits "`r(numlist)'"
+		}
+end
+
+capture program drop _mec_exone
+program define _mec_exone, eclass
+*expression() with one model: through suest2, as time() goes, so the formula's predictions are the system's
+	version 16.0
+	gettoken l 0 : 0
+	gettoken q 0 : 0
+	gettoken cm 0 : 0
+	gettoken ismi 0 : 0
+	gettoken m 0 : 0
+	gettoken lab 0 : 0
+	gettoken nm l : l
+	gettoken f l : l
+	if `"`l'"' != "" | !inlist("`nm'", ".", "`m'", "`lab'") {
+		di as err "With one model, {opt expression()} takes one formula, alone or as ({bf:`lab'}: {it:formula})."
+		exit 198
+		}
+	if `ismi' == 1 {
+		di as err "{opt expression()} is not available with {cmd:mi estimate} results."
+		exit 198
+		}
+	if "`e(prefix)'" != "svy"  c_local mecvct "Robust"
+	if "`cm'" != "" {
+		di ""
+		di as text "suest2 model is: "
+		di as result "    suest2 `m', nowarn"
+		}
+	`q' suest2 `m', nowarn
+	c_local predspec `"predict(model(`m') expression(`f'))"'
+	c_local mectl1 `"`f'"'
+	c_local mod1cats 1
 end
 
 capture program drop _mec_vcenote
