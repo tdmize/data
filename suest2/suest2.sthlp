@@ -516,4 +516,4 @@ command stops with a message.{p_end}
 
 {pstd} {cmd:suest2} is written by Trenton D Mize, 
 Departments of Sociology & Statistics (by courtesy) and The Methodology 
-Center, Purdue University. uestions can be sent to tmize@purdue.edu {p_end}
+Center, Purdue University. Questions can be sent to tmize@purdue.edu {p_end}

@@ -1214,3 +1214,8 @@ covariance), and the estimates equal the model alone (probe_expression_v1_2: PAS
 gates): all PASSED.
 
 Help: a paragraph and two `margins` lines after the two-part paragraph. Distribution-Date 20261214.
+
+## suest2.sthlp -- 15dec2026, help only
+
+A typo in the last line of the help: "uestions can be sent" now reads "Questions can be sent". Help text
+only; no tests rerun. Distribution-Date 20261215.
