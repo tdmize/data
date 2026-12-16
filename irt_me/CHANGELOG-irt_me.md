@@ -38,4 +38,6 @@ values. `latent()` is needed only when the model has more than one latent variab
 commands need `estimates restore _irt_src` first. `start()` alone now gives the effect at that value; in 1.0.1
 the change ran from `start()` to .5. Requires Stata 16.
 
+**Help file, 16dec2026.** Wording revised to match the website. The command is unchanged.
+
 Gate: `test_irt_me_v06`.

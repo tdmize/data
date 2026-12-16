@@ -2,7 +2,7 @@ v 3
 d irt_me - marginal effects after item response theory (IRT) models
 d Trenton D. Mize, Purdue University
 d Requires: Stata version 16
-d Distribution-Date: 20261215
+d Distribution-Date: 20261216
 f irt_me/irt_me.ado
 f irt_me/irt_me.sthlp
 f irt_me/_irt_setup.ado

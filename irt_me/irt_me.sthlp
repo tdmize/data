@@ -1,5 +1,5 @@
 {smcl}
-{* 2026-12-15 Trenton D Mize -- matches irt_me v2.0.0}{...}
+{* 2026-12-16 Trenton D Mize -- matches irt_me v2.0.0}{...}
 {title:Title}
 
 {p2colset 5 15 15 1}{...}
@@ -51,36 +51,46 @@ item response theory (IRT) models fit with {cmd:irt} or {cmd:gsem}{p_end}
 {title:Overview}
 
 {pstd}
-{cmd:irt_me} calculates marginal effects for the latent variable after an IRT
-model. The latent variable is the independent variable and the items are the
-dependent variables, so each effect is the change in the prediction for an item
-(e.g., the probability of agreeing) as the latent variable increases. If no
-{it:varlist} is given, effects are calculated for every item.
+{cmd:irt_me} calculates marginal effects after item response theory (IRT) models
+fit with {cmd:irt} or {cmd:gsem}. In an IRT model the latent variable is the
+independent variable and the observed items are the dependent variables. In IRT, a
+marginal effect quantifies the relationship between the latent variable and an
+item in terms of the predictions -- e.g., the change in the probability of
+reporting a symptom as (latent) depression increases. This is an alternative to
+interpreting only the discrimination parameters, which are in the metric of
+log-odds, and the difficulty parameters, which are on the scale of the latent
+variable. If no {it:varlist} is given, effects are calculated for every item.
 
 {pstd}
-By default the effects are for a centered one standard deviation increase in the
-latent variable, averaged over the normal distribution that the model assumes for
-it. The averaging is over this assumed distribution, not over the people in the
-sample, so these are not average marginal effects. Effects for someone at the
-mean of the latent variable are available with {opt atmeans}.
+By default, {cmd:irt_me} reports the effect of a one standard deviation increase
+in the latent variable. The increase is centered by default: from half a standard
+deviation below to half a standard deviation above each value of the latent
+variable. The marginal effect is averaged over the assumed normal distribution of
+the latent variable. Note that the averaging is over this assumed
+distribution, not over the observations in the sample. {cmd:irt_me} can also
+calculate effects at the mean ({opt atmeans}), at specific values of interest
+({opt start()} and {opt end()}), and/or across the range of the latent variable
+({opt range}). For ordinal and nominal items, a Total ME ({opt totalme})
+summarizes the overall effect.
 
 {marker models}{...}
 {title:Supported models}
 
 {p 8 12 2}
-{cmd:irt} with {cmd:1pl}, {cmd:2pl}, {cmd:3pl}, {cmd:grm}, {cmd:nrm},
-{cmd:pcm}, {cmd:gpcm}, {cmd:rsm}, and {cmd:hybrid}, including {cmd:svy}.
+{cmd:irt_me} is compatible with all of the {cmd:irt} models: {cmd:1pl},
+{cmd:2pl}, {cmd:3pl}, {cmd:grm}, {cmd:nrm}, {cmd:pcm}, {cmd:gpcm}, {cmd:rsm}, and
+{cmd:hybrid}, including with {cmd:svy}.
 
 {p 8 12 2}
-{cmd:gsem} with items that are binary ({cmd:logit}, {cmd:probit},
+After {cmd:gsem}, it can be used with items that are binary ({cmd:logit}, {cmd:probit},
 {cmd:cloglog}), ordinal ({cmd:ologit}, {cmd:oprobit}, {cmd:ocloglog}), nominal
 ({cmd:mlogit}), counts ({cmd:poisson}, {cmd:nbreg}, binomial), or continuous
 ({cmd:regress}, {cmd:gamma}, beta, lognormal). Items of different types can be
 in one model.
 
 {p 8 12 2}
-{cmd:gsem} models with several latent variables, covariates, latent variables
-predicted by other variables, and higher-level latent variables.
+After {cmd:gsem}, it can also be used with models with several latent variables,
+covariates, latent variables predicted by other variables, and higher-level latent variables.
 Covariates are held at their observed values, and the other latent variables are
 averaged over.
 
@@ -116,13 +126,14 @@ synonyms{p_end}
 {p2line}
 
 {p2colset 5 22 22 0}{...}
-{p2col:{opt center:ed}}centers the change, from half the amount below to half the
-amount above. The default.{p_end}
+{p2col:{opt center:ed}}centers the change: from half the amount below to half the
+amount above each value of the latent variable. The default.{p_end}
 
 {p2col:{opt uncent:ered}}increases the latent variable by the amount.{p_end}
 
 {p2col:{opt start(numlist)}}calculates the effect at each value of the latent
-variable listed, e.g. {cmd:start(-1 0 1)}.{p_end}
+variable listed, e.g. {cmd:start(-1 0 1)}. After {cmd:irt}, the latent variable is
+assumed standard normal, so the values are in standard deviation units.{p_end}
 
 {p2col:{opt end(numlist)}}sets where the change ends, e.g. {cmd:start(2) end(3)} for the change from 2 to 3.{p_end}
 
@@ -134,9 +145,9 @@ with any covariates at their means, rather than averaging over them.{p_end}
 
 {dlgtab:Summaries}
 
-{p2col:{opt total:me}}adds a Total ME for each ordinal and nominal item: the
-sum of the absolute effects across the item's categories, divided by two (see
-Mize and Han 2025).{p_end}
+{p2col:{opt total:me}}adds the Total ME, which summarizes the overall effect on
+an ordinal or nominal item in one number: the sum of the absolute effects across
+its categories, divided by two (see Mize and Han 2025).{p_end}
 
 {dlgtab:Reporting}
 
@@ -152,10 +163,14 @@ of the change.{p_end}
 {title:Testing, plotting, and returning to the model}
 
 {pstd}
-The marginal effects are saved in {cmd:e(b)} and {cmd:e(V)}. {help metest}
-(installed with {cmd:mecompare}) and {help lincom} can test them, e.g. {cmd:metest 1 - 2} with the {it:ME #} shown in
-the table, and {cmd:coefplot} and {cmd:esttab} can display them. The full table
-is in {cmd:e(table)}.
+Any marginal effect calculated by {cmd:irt_me} can be tested using {help metest}
+(installed with {cmd:mecompare}), by referring to the numbers in the {it:ME #}
+column, e.g. {cmd:metest 1 - 2}.
+
+{pstd}
+The marginal effects are saved in {cmd:e(b)} and {cmd:e(V)}, so {help lincom} can
+also test them, and {cmd:coefplot} and {cmd:esttab} can display them. The full
+table is in {cmd:e(table)}.
 
 {pstd}
 {cmd:irt_me} can be run again without refitting the model. To use other commands
