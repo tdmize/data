@@ -1,514 +1,252 @@
+*! irt_me v2.0.0 Trenton Mize 2026-12-15 | history: CHANGELOG-irt_me.md (repo)
+
 capture program drop irt_me
-*! irt_me v1.0.1 Trenton Mize 2019-03-27
-*! Update to error out for probit models
-program define irt_me, rclass
-	version 14.1
+program define irt_me, eclass
+	version 16.0
+	local cmdline `"irt_me `0'"'
+	syntax [varlist(default=none)] [, MODel(string) LATent(string) 			///
+		AMOunt(string) CENTERed UNCENTered START(numlist) END(numlist) RANGE 	///
+		ATMeans TOTALme GROUPMe SORT STATistics(string) 				///
+		DECimals(numlist >=0 <=7 integer max=1) 							///
+		LABWidth(numlist >=13 <=32 integer max=1) 							///
+		STATWidth(numlist >=9 <=20 integer max=1) noROWnum Level(cilevel) 	///
+		TITle(string) STORE(name) HELP]
 
-	syntax [varlist(default=none)] [if] [in], ///
-		[MODel(string) ///		* these are optional options
-		LATent(string) DECimals(numlist >0 <9 integer) ///	
-		title(string) start(string) end(string) range help]
+*Check the options before touching the model
+	if "`centered'" != "" & "`uncentered'" != "" {
+		di as err "Specify only one of {opt centered} or {opt uncentered}."
+		exit 198
+		}
+	if "`range'" != "" & "`amount'`start'`end'" != "" {
+		di as err "{opt range} cannot be combined with {opt amount( )}, {opt start( )}, or {opt end( )}."
+		exit 198
+		}
+	if "`end'" != "" & "`start'" == "" {
+		di as err "{opt end( )} needs {opt start( )}, the value the change begins from."
+		exit 198
+		}
+	if "`end'" != "" & "`amount'`uncentered'" != "" {
+		di as err "With {opt start( )} and {opt end( )}, {opt amount( )} and {opt uncentered} do not apply."
+		exit 198
+		}
+	if "`end'" != "" & `: word count `start'' != `: word count `end'' {
+		di as err "{opt start( )} and {opt end( )} must list the same number of values."
+		exit 198
+		}
+	if "`range'" != "" local amount "p1-p99"
+	if "`amount'" == "" local amount "sd"
+	local amount = lower("`amount'")
+	local namt : word count `amount'
+	if `namt' > 1 & "`start'" != "" {
+		di as err "Only one amount is allowed in {opt amount( )} with {opt start( )}."
+		exit 198
+		}
 
-if "`model'" != "" {	// restore model if irt/gsem not in memory
-	qui est restore `model'	
-	}
-	
-local 	N = e(N)	// Store sample size for table heading
-tempvar me_sample 
-qui gen `me_sample' = 1 if e(sample) 	// Store irt_me sample
-		
-*Check the model
-if "`e(cmd2)'" == "irt" {
-	local lvar "Theta"
-	}
-else if "`e(cmd)'" == "gsem" {
-	local lvar = `" `latent' "'
-	}
-else {
-	di as err "Model estimates in memory are not {cmd:irt} or {cmd:gsem}. " /*
-	*/ "Either re-estimate the {cmd:irt} or {cmd:gsem} model of interest " /*
-	*/ "or specify the saved {cmd:irt} or {cmd:gsem} model estimates in " /*
-	*/ "the {opt models( )} option."
-	}
-		
-*Set the options
-if "`decimals'" == "" {
-	local dec = "3"
-	}
-else {
-	local dec = `"`decimals'"'
-	}	
-	
-*If no varlist, calculate for all items (DVs)
-if "`varlist'" == "" {
-	local items = "`e(depvar)'"
-	}
-else {
-	local items "`varlist'"
-	}
-	
-*Latent variable name
-if "`latent'" == "" {
-	if "`e(cmd2)'" == "irt" {
-		local lvar "Theta"
+	if "`statistics'" == "" local statistics "start end estimate se pvalue"
+	if "`statistics'" == "all" local statistics "start end estimate se z pvalue ll ul"
+	foreach s of local statistics {
+		local found ""
+		foreach f in start end estimate se z pvalue ll ul {
+			if "`found'" == "" & substr("`f'", 1, strlen("`s'")) == lower("`s'") local found "`f'"
+			}
+		if lower("`s'") == "s" local found "se"
+		if "`found'" == "" {
+			di as err "{bf:`s'} is not allowed in {opt statistics( )}. Choose from: " /*
+			*/ "start end estimate se z pvalue ll ul, or all."
+			exit 198
+			}
+		local stats "`stats' `found'"
+		}
+
+*The model, the latent variable, and the items
+	_irt_setup `varlist', cmd(irt_me) model(`model') latent(`latent')
+	local alldv "`e(depvar)'"
+	local cat = 0
+	local mean = 0
+	foreach v of local items {
+		local j : list posof "`v'" in alldv
+		local fam : word 1 of `e(family`j')'
+		local trials : word 2 of `e(family`j')'
+		if !inlist("`fam'", "bernoulli", "3pl", "ordinal", "multinomial", "gaussian", "poisson", "nbinomial") & ///
+			!inlist("`fam'", "binomial", "beta", "gamma", "lognormal") {
+			di as err "Item {bf:`v'}: {cmd:irt_me} does not support the `fam' family."
+			exit 498
+			}
+		if "`fam'" == "binomial" & "`trials'" != "" & real("`trials'") == . {
+			di as err "Item {bf:`v'}: a binomial item needs the same number of trials for everyone."
+			exit 498
+			}
+		if inlist("`fam'", "bernoulli", "3pl", "ordinal", "multinomial") local cat = 1
+		else local mean = 1
+		}
+	local ng = 1
+	if "`e(groupvar)'" != "" local ng = colsof(e(groupvalue))
+	if "`groupme'" != "" & `ng' != 2 {
+		di as err "{opt groupme} needs a model with two groups."
+		exit 198
+		}
+
+	tempvar touse wt theta
+	quietly generate byte `touse' = e(sample)
+	if `"`e(wexp)'"' != "" {
+		quietly generate double `wt' `e(wexp)' if `touse'
+		local wtopt "wt(`wt')"
+		local aw "[aw = `wt']"
+		}
+
+*The changes: each is a start and an end point (kind: 0 shift, 1 value; constant; # of SDs)
+	tempname P b V tab
+	local scale = 1
+	local lo = cond("`uncentered'" == "", -.5, 0)
+	local hi = `lo' + 1
+	local ctr = cond("`uncentered'" == "", " (centered)", " (uncentered)")
+	if "`end'" != "" {
+		local k : word count `start'
+		forvalues i = 1/`k' {
+			local s : word `i' of `start'
+			local e : word `i' of `end'
+			matrix `P' = nullmat(`P') \ (1, `s', 0) \ (1, `e', 0)
+			local vlab "`vlab'|`s' to `e'"
+			}
+		if `k' == 1 local what " `s' to `e'"
 		}
 	else {
-		di as err "If {cmd:gsem} was used to fit the model `model', the " /*
-		*/ "latent variable must be specified in the {opt latent( )} option."
-		exit
+	foreach a of local amount {
+		local c = 0
+		local m = 0
+		local alab ""
+		if inlist("`a'", "one", "1") {
+			local c = 1
+			local alab "+ 1"
+			}
+		else if "`a'" == "sd" {
+			local m = 1
+			local alab "+ SD"
+			}
+		else if inlist("`a'", "twosd", "2sd") {
+			local m = 2
+			local alab "+ 2SD"
+			}
+		else if inlist("`a'", "rate", "slope", "dydx") {
+			if `namt' > 1 {
+				di as err "{opt amount(`a')} cannot be combined with other amounts."
+				exit 198
+				}
+			local c = .001
+			local scale = 1000
+			local lo = -.5
+			local hi = .5
+			local ctr ""
+			local alab "(rate of change)"
+			}
+		else if real("`a'") < . {
+			local c = real("`a'")
+			local alab "+ `a'"
+			}
+		else if inlist("`a'", "trimrange", "range") | ustrregexm("`a'", "^p([0-9.]+)-p([0-9.]+)$") {
+			if "`start'" != "" {
+				di as err "{opt start( )} cannot be combined with {opt amount(`a')}."
+				exit 198
+				}
+			local p1 = 5
+			local p2 = 95
+			if ustrregexm("`a'", "^p([0-9.]+)-p([0-9.]+)$") {
+				local p1 = real(ustrregexs(1))
+				local p2 = real(ustrregexs(2))
+				}
+			capture confirm variable `theta'
+			if _rc {
+				if "`e(cmd2)'" == "irt" quietly predict double `theta' if `touse', latent
+				else quietly predict double `theta' if `touse', latent(`latent')
+				}
+			if "`a'" == "range" {
+				quietly summarize `theta', meanonly
+				local s = r(min)
+				local e = r(max)
+				local alab "min to max"
+				}
+			else {
+				if !(`p1' > 0 & `p2' < 100 & `p1' < `p2') {
+					di as err "{opt amount(`a')}: the percentiles must lie between 0 and 100, the first below the second."
+					exit 198
+					}
+				_pctile `theta' `aw', percentiles(`p1' `p2')
+				local s = r(r1)
+				local e = r(r2)
+				local alab "p`p1' to p`p2'"
+				}
+			matrix `P' = nullmat(`P') \ (1, `s', 0) \ (1, `e', 0)
+			local at = strtrim(string(`s', "%9.2f")) + " to " + strtrim(string(`e', "%9.2f"))
+			local vlab "`vlab'|`alab'"
+			local what " `alab', `at'"
+			local pnote "`pnote' `alab' is `at'."
+			continue
+			}
+		else {
+			di as err "{bf:`a'} is not allowed in {opt amount( )}. Choose from: one, sd, twosd, " /*
+			*/ "a number, rate, trimrange, range, or p#-p#."
+			exit 198
+			}
+		if "`start'" == "" {
+			matrix `P' = nullmat(`P') \ (0, `lo'*`c', `lo'*`m') \ (0, `hi'*`c', `hi'*`m')
+			local vlab "`vlab'|`alab'"
+			}
+		else {
+			foreach s of local start {
+				matrix `P' = nullmat(`P') \ (1, `s' + `lo'*`c', `lo'*`m') \ (1, `s' + `hi'*`c', `hi'*`m')
+				local vlab "`vlab'|at `s'"
+				}
+			}
+		local what " `alab'`ctr'"
+		if `: word count `start'' == 1 local what "`what' at `start'"
 		}
-	}
-	
-else {
-	if "`e(cmd2)'" == "irt" {
-		local lvar "Theta"
-		"Option {opt latent( )} ignored because model `model' " /*
-		*/ " was fit using the {cmd:irt} command."
 		}
-	else {
-		local lvar = `" `latent' "'
+	if `namt' > 1 local what "`ctr'"
+
+	if `"`title'"' == "" {
+		local how ", averaged over `latent'"
+		if "`start'" != "" | strpos("`what'", " to ") local how ""
+		if "`atmeans'" != "" local how = cond("`how'" == "", "", ", at the mean of `latent'")
+		local title "Marginal effects of `latent'`what'`how' (N=`e(N)')"
 		}
-	}
-	
-*For now, only allowing IRT supported models + continuous and count
-local numitems : word count `items'
-local suplinks "logit"
-local supBfams "bernoulli binomial"
-local nomfam   "multinomial"
-local supCfams "poisson nbreg nbinomial"
-local supClinks "log"
-	
-forvalues i = 1/`numitems' {
-	local link`i' 		= "`e(link`i')'"
-	local family`i' 	= "`e(family`i')'"
-	local numcats`i'	= "`e(k_cat`i')'"
-	local numouts`i'	= "`e(k_out`i')'"
-	
-	// check if a supported model
-	if strpos("`suplinks'","`link`i''") & strpos("`supBfams'", "`family`i''") { 
-		local exitprog 	= 0
-		local model`i' 	= "binary"
-		local rows`i' 	= 1
-		}
-	else if strpos("`suplinks'","`link`i''") & "`family`i''" == "ordinal" { 
-		local exitprog 	= 0
-		local model`i' 	= "ordinal"
-		local rows`i' 	= `numcats`i''
-		}		
-	else if strpos("`suplinks'","`link`i''") & strpos("`family`i''","`nomfam'") { 
-		local exitprog 	= 0
-		local model`i' 	= "nominal"
-		local rows`i' 	= `numouts`i''
-		local base`i' 	= subinstr("`e(family`i')'","multinomial","",.)
-		}		
-	else if "`link`i''" == "log" & strpos("`family`i''", "poisson") {
-		local exitprog 	= 0
-		local model`i' 	= "count"
-		local rows`i' 	= 1
-		}	
-	else if "`link`i''" == "log" & strpos("`family`i''", "nbinomial") {
-		local exitprog 	= 0
-		local model`i' 	= "count"
-		local rows`i' 	= 1
-		}	
-	else {
-		local exitprog = 1
-		di as err "{cmd:irt_me} supports the following models: regress, logit, " /*
-		*/ "ologit, poisson, and nbreg. Model `i' is a " /*
-		*/ "{it:`link`i''} with family {it:`family`i''}"
-		continue, break
-		}
-	}	
-if `exitprog' == 1 {
-	exit
-	}
-	
-*Predict the latent variable if range option specified
-if "`range'" != "" {
-	if "`e(cmd2)'" == "irt" {
-		tempvar 	latentpr 
-		qui predict	`latentpr', latent	
-		}
-	else {
-		tempvar 	latentpr 
-		qui predict `latentpr', latent("`lvar'")	
-		}
-	}	
-	
-*Set the starting and ending values for predictions	
-if "`range'" != "" {
-	qui sum `latentpr', d
-	local snum = "`r(p1)'"
-	local enum = "`r(p99)'"
-	}
-else {
-	if "`start'" == "" {
-		local snum = "-0.5"
-		}
-	else {
-		local snum = `" `start' "'
+	local pred = cond(`cat', "Pr(item)", "") + cond(`cat' & `mean', " or ", "") + cond(`mean', "E(item)", "")
+	local df = cond(e(df_r) < ., e(df_r), 0)
+
+	_irt_engine, do(me) latent(`latent') touse(`touse') items(`items') `wtopt' 	///
+		b(`b') v(`V') tab(`tab') points(`P') vlab(`vlab') scale(`scale') 		///
+		`atmeans' `totalme' `groupme' `sort' stats(`stats') 			///
+		dec(`=cond("`decimals'" == "", 3, real("0`decimals'"))') 				///
+		labw(`=cond("`labwidth'" == "", 0, real("0`labwidth'"))') 				///
+		statw(`=cond("`statwidth'" == "", 0, real("0`statwidth'"))') `rownum' 	///
+		level(`level') df(`df') title(`title') pred(`pred')
+	local mean_latent = r(mean)
+	local sd_latent = r(sd)
+
+	if `namt' > 1 & "`pnote'" != "" di _n as text "NOTE: for `latent',`pnote'"
+	if "`help'" != "" {
+		di ""
+		di as text "Start    : prediction at the start of the change in `latent'"
+		di as text "End      : prediction at the end of the change in `latent'"
+		di as text "Estimate : End - Start, the marginal effect"
+		if `ng' == 2 di as text "Difference : first group's marginal effect - second group's"
+		if strpos("`how'", "averaged") di as text "Averaged : over the normal distribution the model assumes for `latent'"
+		if "`totalme'" != "" di as text "Total ME : sum of the absolute effects on the item's categories, divided by 2"
 		}
 
-	if "`end'" == "" {
-		local enum = "0.5"
-		}
-	else {
-		local enum = `" `end' "'
-		}
-	}
-
-local num_rows = 0	
-forvalues r = 1/`numitems' {
-	local num_rows = `num_rows' + `rows`r''
-	}
-matrix  MEMs = J(`num_rows',5,-999)			// Create empty matrix
-matrix 	colnames MEMs = PrStart PrEnd "ME Est." "Std. Err." P>|z|
-local   i = 1
-local 	mod = 1
-foreach v in `items' {
-	
-if "`model`mod''" == "binary" {
-	
-	*Calculate 1st prediction
-	qui nlcom 	exp(_b[`v':_cons] + _b[`v':`lvar']*`snum') ///
-			/ (1 + exp(_b[`v':_cons] + _b[`v':`lvar']*`snum'))
-	mat 	pred0 = r(b)
-	local 	pr0 = pred0[1,1]
-	mat 	MEMs[`i',1] = `pr0' 
-	
-	*Calculate 2nd prediction
-	qui nlcom 	exp(_b[`v':_cons] + _b[`v':`lvar']*`enum') ///
-			/ (1 + exp(_b[`v':_cons] + _b[`v':`lvar']*`enum'))
-	mat 	pred1 = r(b)
-	local	pr1 = pred1[1,1]
-	mat 	MEMs[`i',2] = `pr1'
-	
-	*Calculate difference in predictions (MEM)
-	qui nlcom 	[exp(_b[`v':_cons] + _b[`v':`lvar']*`enum') ///
-				/ (1 + exp(_b[`v':_cons] + _b[`v':`lvar']*`enum'))] ///
-				- ///
-				[exp(_b[`v':_cons] + _b[`v':`lvar']*`snum') ///
-				/ (1 + exp(_b[`v':_cons] + _b[`v':`lvar']*`snum'))] 
-	
-	mat 	predD = r(b)
-	local 	mem = predD[1,1]
-	mat 	MEMs[`i',3] = `mem'
-	
-	*Calculate SE and p-value for MEM
-	mat 	varD = r(V)
-	local 	varMEM = varD[1,1]
-	local 	seMEM = sqrt(`varMEM')
-	local 	zMEM = `mem' / `seMEM'
-	local 	pMEM 2*(1 - normal(abs(`zMEM')))
-	
-	mat 	MEMs[`i',4] = `seMEM'
-	mat 	MEMs[`i',5] = `pMEM'
-
-	local 	row`i' = "`v'"	
-	local 	++i
-	local 	++mod
-	}
-
-else if "`model`mod''" == "ordinal" {
-	fvexpand i.`v' 
-	local numcats : word count `r(varlist)' 
-
-	*Grab labels for each outcome category
-	qui levelsof `v', local(levels)
-	qui ds `v', has(vallabel)
-	local labnum = 1
-	if "`r(varlist)'" !=  "" {
-		local lbe : value label `v'
-	
-		foreach lev of local levels {
-			local outc`labnum' : label `lbe' `lev'	
-			local outc`labnum' = substr("`outc`labnum''",1,12) // truncate name
-			local ++ labnum	
-		}
-	}
-	else {
-		foreach lev of local levels {
-			local outc`labnum' "Outcome `lev'"
-			local ++ labnum	
-		}	
-	}
-	
-	*Pr(Category 1) : PrStart
-	qui nlcom 	1 - [exp(_b[`v':`lvar']*`snum' - _b[/`v':cut1]) 	/ 	///
-				(1 + exp(_b[`v':`lvar']*`snum' - _b[/`v':cut1]))]	
-	mat 	pred0 = r(b)
-	local 	pr0 = pred0[1,1]
-	mat 	MEMs[`i',1] = `pr0' 
-	
-	*Pr(Category 1) : PrEnd
-	qui nlcom 	1 - [exp(_b[`v':`lvar']*`enum' - _b[/`v':cut1]) 	/ 	///
-				(1 + exp(_b[`v':`lvar']*`enum' - _b[/`v':cut1]))]	
-	mat 	pred1 = r(b)
-	local	pr1 = pred1[1,1]
-	mat 	MEMs[`i',2] = `pr1'
-	
-	*ME(Category 1)
-	qui nlcom 	[1 - [exp(_b[`v':`lvar']*`enum' - _b[/`v':cut1]) 	/ 	///
-				(1 + exp(_b[`v':`lvar']*`enum' - _b[/`v':cut1]))]]	- ///	
-				[1 - [exp(_b[`v':`lvar']*`snum' - _b[/`v':cut1]) 	/ 	///
-				(1 + exp(_b[`v':`lvar']*`snum' - _b[/`v':cut1]))]]	
-	mat 	predD = r(b)
-	local 	mem = predD[1,1]
-	mat 	MEMs[`i',3] = `mem'
-
-	*Calculate SE and p-value for MEM
-	mat 	varD = r(V)
-	local 	varMEM = varD[1,1]
-	local 	seMEM = sqrt(`varMEM')
-	local 	zMEM = `mem' / `seMEM'
-	local 	pMEM 2*(1 - normal(abs(`zMEM')))
-	
-	mat 	MEMs[`i',4] = `seMEM'
-	mat 	MEMs[`i',5] = `pMEM'
-	
-	local 	row`i' = `""`v':`outc1'""'
-	local 	++i
-	
-	local penultimate = `numcats' - 1
-	forvalues p = 2/`penultimate' {
-		local q = `p' - 1
-	
-	*Pr(For Categories 2 through M-1) : PrStart
-	qui nlcom 	[exp(_b[`v':`lvar']*`snum' - _b[/`v':cut`q']) / 	///
-				(1 + exp(_b[`v':`lvar']*`snum' - _b[/`v':cut`q']))] - 	///
-				[exp(_b[`v':`lvar']*`snum' - _b[/`v':cut`p']) / 	///
-				(1 + exp(_b[`v':`lvar']*`snum' - _b[/`v':cut`p']))]	
-	mat 	pred0 = r(b)
-	local 	pr0 = pred0[1,1]
-	mat 	MEMs[`i',1] = `pr0' 
-	
-	*Pr(For Categories 2 through M-1) : PrEnd
-	qui nlcom 	[exp(_b[`v':`lvar']*`enum' - _b[/`v':cut`q']) / 	///
-				(1 + exp(_b[`v':`lvar']*`enum' - _b[/`v':cut`q']))] - 	///
-				[exp(_b[`v':`lvar']*`enum' - _b[/`v':cut`p']) / 	///
-				(1 + exp(_b[`v':`lvar']*`enum' - _b[/`v':cut`p']))]	
-	mat 	pred1 = r(b)
-	local	pr1 = pred1[1,1]
-	mat 	MEMs[`i',2] = `pr1'
-	
-	*ME(For Categories 2 through M-1)
-	qui nlcom 	[[exp(_b[`v':`lvar']*`enum' - _b[/`v':cut`q']) / 	///
-				(1 + exp(_b[`v':`lvar']*`enum' - _b[/`v':cut`q']))] - 	///
-				[exp(_b[`v':`lvar']*`enum' - _b[/`v':cut`p']) / 	///
-				(1 + exp(_b[`v':`lvar']*`enum' - _b[/`v':cut`p']))]] - 	///
-				[[exp(_b[`v':`lvar']*`snum' - _b[/`v':cut`q']) / 	///
-				(1 + exp(_b[`v':`lvar']*`snum' - _b[/`v':cut`q']))] - 	///
-				[exp(_b[`v':`lvar']*`snum' - _b[/`v':cut`p']) / 	///
-				(1 + exp(_b[`v':`lvar']*`snum' - _b[/`v':cut`p']))]]				
-	mat 	predD = r(b)
-	local 	mem = predD[1,1]
-	mat 	MEMs[`i',3] = `mem'
-
-	*Calculate SE and p-value for MEM
-	mat 	varD = r(V)
-	local 	varMEM = varD[1,1]
-	local 	seMEM = sqrt(`varMEM')
-	local 	zMEM = `mem' / `seMEM'
-	local 	pMEM 2*(1 - normal(abs(`zMEM')))
-	
-	mat 	MEMs[`i',4] = `seMEM'
-	mat 	MEMs[`i',5] = `pMEM'
-
-	local 	row`i' = `""`v':`outc`p''""'	
-	local 	++i	
-	}
-	
-	local m = `numcats' - 1
-	*Pr(Category M) : PrStart
-	qui nlcom 	[exp(_b[`v':`lvar']*`snum' - _b[/`v':cut`m']) / 	///
-				(1 + exp(_b[`v':`lvar']*`snum' - _b[/`v':cut`m']))]  
-	mat 	pred0 = r(b)
-	local 	pr0 = pred0[1,1]
-	mat 	MEMs[`i',1] = `pr0' 
-	
-	*Pr(Category M) : PrEnd
-	qui nlcom 	[exp(_b[`v':`lvar']*`enum' - _b[/`v':cut`m']) / 	///
-				(1 + exp(_b[`v':`lvar']*`enum' - _b[/`v':cut`m']))]  
-	mat 	pred1 = r(b)
-	local	pr1 = pred1[1,1]
-	mat 	MEMs[`i',2] = `pr1'
-	
-	*ME(Category M)
-	qui nlcom 	[[exp(_b[`v':`lvar']*`enum' - _b[/`v':cut`m']) / 	///
-				(1 + exp(_b[`v':`lvar']*`enum' - _b[/`v':cut`m']))]] - 	///
-				[[exp(_b[`v':`lvar']*`snum' - _b[/`v':cut`m']) / 	///
-				(1 + exp(_b[`v':`lvar']*`snum' - _b[/`v':cut`m']))]]  
-	mat 	predD = r(b)
-	local 	mem = predD[1,1]
-	mat 	MEMs[`i',3] = `mem'
-
-	*Calculate SE and p-value for MEM
-	mat 	varD = r(V)
-	local 	varMEM = varD[1,1]
-	local 	seMEM = sqrt(`varMEM')
-	local 	zMEM = `mem' / `seMEM'
-	local 	pMEM 2*(1 - normal(abs(`zMEM')))
-	
-	mat 	MEMs[`i',4] = `seMEM'
-	mat 	MEMs[`i',5] = `pMEM'
-
-	local 	++m
-	local 	row`i' = `""`v':`outc`m''""'	
-	local 	++i
-	local 	++mod
-	}
-	
-else if "`model`mod''" == "nominal" {
-	fvexpand i.`v' 
-	local numcats : word count `r(varlist)' 
-
-	*Grab labels for each outcome category
-	qui levelsof `v', local(levels)
-	qui ds `v', has(vallabel)
-	local labnum = 1
-	if "`r(varlist)'" !=  "" {
-		local lbe : value label `v'
-	
-		foreach lev of local levels {
-			local outc`labnum' : label `lbe' `lev'	
-			local outc`labnum' = substr("`outc`labnum''",1,12) // truncate name
-			local ++ labnum	
-		}
-	}
-	else {
-		foreach lev of local levels {
-			local outc`labnum' "Outcome `lev'"
-			local ++ labnum	
-		}	
-	}
-	local catsnobase : list levels - base`mod'	// remove base category
-	local Snumerator0 "1"						// for base categeory
-	local Enumerator0 "1"
-	local numother : word count `catsnobase'
-	forvalues cat = 1/`numother' {
-		local num : word `cat' of `catsnobase'
-		local Snumerator`cat' "exp(_b[`num'.`v':_cons] + _b[`num'.`v':`lvar']*`snum')"
-		local Enumerator`cat' "exp(_b[`num'.`v':_cons] + _b[`num'.`v':`lvar']*`enum')"
-		}
-	local Sdenominator ""
-	local Edenominator ""
-	forvalues cat = 1/`numother' {
-		local num : word `cat' of `catsnobase'
-		local Sdenominator ///
-			"`Sdenominator' exp(_b[`num'.`v':_cons] + _b[`num'.`v':`lvar']*`snum') + "
-		local Edenominator ///
-			"`Edenominator' exp(_b[`num'.`v':_cons] + _b[`num'.`v':`lvar']*`enum') + "
-		}	
-	// remove final + sign
-	local 	Sdenominator = substr("`Sdenominator'",1,length("`Sdenominator'")-2)
-	local 	Edenominator = substr("`Edenominator'",1,length("`Edenominator'")-2)
-	
-	local labnum = 1
-	forvalues cat = 0/`numother' {
-		*Pr(Outcome Category cat) : PrStart
-		qui nlcom 	[`Snumerator`cat''] / [1 + `Sdenominator']
-		mat 	pred1 = r(b)
-		local	pr1 = pred1[1,1]
-		mat 	MEMs[`i',1] = `pr1'
-		
-		*Pr(Outcome Category cat) : PrEnd
-		qui nlcom 	[`Enumerator`cat''] / [1 + `Edenominator']
-		mat 	pred1 = r(b)
-		local	pr1 = pred1[1,1]
-		mat 	MEMs[`i',2] = `pr1'
-	
-		*ME(Outcome Category cat)
-		qui nlcom 	([`Enumerator`cat''] / [1 + `Edenominator']) - ///
-					([`Snumerator`cat''] / [1 + `Sdenominator'])
-		mat 	predD = r(b)
-		local 	mem = predD[1,1]
-		mat 	MEMs[`i',3] = `mem'
-	
-		*Calculate SE and p-value for MEM
-		mat 	varD = r(V)
-		local 	varMEM = varD[1,1]
-		local 	seMEM = sqrt(`varMEM')
-		local 	zMEM = `mem' / `seMEM'
-		local 	pMEM 2*(1 - normal(abs(`zMEM')))
-	
-		mat 	MEMs[`i',4] = `seMEM'
-		mat 	MEMs[`i',5] = `pMEM'
-	
-		local 	row`i' = `""`v':`outc`labnum''""'
-		local 	++labnum
-		local 	++i
-		}
-	local 	++mod
-	}	
-	
-if "`model`mod''" == "count" {
-	
-	*Calculate 1st prediction
-	qui nlcom 	exp(_b[`v':_cons] + _b[`v':`lvar']*`snum') 
-	mat 	pred0 = r(b)
-	local 	pr0 = pred0[1,1]
-	mat 	MEMs[`i',1] = `pr0' 
-	
-	*Calculate 2nd prediction
-	qui nlcom 	exp(_b[`v':_cons] + _b[`v':`lvar']*`enum') 
-	mat 	pred1 = r(b)
-	local	pr1 = pred1[1,1]
-	mat 	MEMs[`i',2] = `pr1'
-	
-	*Calculate difference in predictions (MEM)
-	qui nlcom 	[exp(_b[`v':_cons] + _b[`v':`lvar']*`enum')] - 	///
-				[exp(_b[`v':_cons] + _b[`v':`lvar']*`snum')] 
-	
-	mat 	predD = r(b)
-	local 	mem = predD[1,1]
-	mat 	MEMs[`i',3] = `mem'
-	
-	*Calculate SE and p-value for MEM
-	mat 	varD = r(V)
-	local 	varMEM = varD[1,1]
-	local 	seMEM = sqrt(`varMEM')
-	local 	zMEM = `mem' / `seMEM'
-	local 	pMEM 2*(1 - normal(abs(`zMEM')))
-	
-	mat 	MEMs[`i',4] = `seMEM'
-	mat 	MEMs[`i',5] = `pMEM'
-
-	local 	row`i' = "`v'"	
-	local 	++i
-	local 	++mod
-	}
-	
-}	// End of ME loop
-
-	
-local 	numrows = `i'
-local 	rownames ""
-forvalues x = 1/`numrows' {
-	local rownames "`rownames' `row`x''"
-	}
-
-matrix 	rownames MEMs = `rownames'		// Label rows with var names
-local 	sizeME 	= `enum' - `snum'	
-local 	sizeME 	: di %5.3f `sizeME'
-local 	snum 	: di %5.3f `snum'
-local 	enum 	: di %5.3f `enum'
-
-if "`title'" == "" {	
-	local title "Marginal Effects of + `sizeME' Increase in Latent Variable (theta) N=`N'"	
-	}
-else {
-	local title "`title'"
-	}
-	
-matlist MEMs, format(%10.`dec'f) title("`title'") 	
-
-if "`help'" != "" {
-	di _newline
-	di "PrStart : Pr(y=1) at theta = `snum'"
-	di "PrEnd   : Pr(y=1) at theta = `enum'"
-	di "ME 	    : PrEnd - PrStart"	
-	}
-else {
-	}
-
-end	
+*Keep the model for the next call, then post the marginal effects
+	local N = e(N)
+	quietly estimates store _irt_src
+	capture label variable _est__irt_src "irt_me: estimation sample of the stored model"
+	if `df' local dof "dof(`df')"
+	ereturn post `b' `V', esample(`touse') obs(`N') `dof'
+	ereturn matrix table = `tab'
+	ereturn scalar mean_latent = `mean_latent'
+	ereturn scalar sd_latent = `sd_latent'
+	ereturn local latent "`latent'"
+	ereturn local items "`items'"
+	ereturn local predict_label "`pred'"
+	ereturn local title "`title'"
+	ereturn local cmdline `"`cmdline'"'
+	ereturn local cmd "irt_me"
+	if "`store'" != "" quietly estimates store `store'
+end

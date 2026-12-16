@@ -1,145 +1,79 @@
+*! irt_coef v2.0.0 Trenton Mize 2026-12-15 | history: CHANGELOG-irt_coef.md (repo)
+
 capture program drop irt_coef
-*! irt_coef v1.0.1 Trenton Mize 2019-03-22
-program define irt_coef, rclass
-	version 14.1
+program define irt_coef, eclass
+	version 16.0
+	local cmdline `"irt_coef `0'"'
+	syntax [varlist(default=none)] [, MODel(string) LATent(string) SORT 		///
+		STATistics(string) DECimals(numlist >=0 <=7 integer max=1) 			///
+		LABWidth(numlist >=13 <=32 integer max=1) 							///
+		STATWidth(numlist >=9 <=20 integer max=1) noROWnum Level(cilevel) 	///
+		TITle(string) STORE(name) HELP]
 
-	syntax [varlist(default=none)] [if] [in], ///
-		[MODel(string) ///		* these are optional options
-		LATent(string) DECimals(numlist >0 <9 integer) ///	
-		title(string) sort help]
-	
-*Check the model
-if "`model'" != "" {	// restore model if irt/gsem not in memory
-	qui est restore `model'	
-	matrix 	ests = r(table)	// Save table of estimates	
-	}
+	if "`statistics'" == "" local statistics "coef stdcoef se pvalue"
+	if "`statistics'" == "all" local statistics "coef coefse stdcoef se z pvalue ll ul"
+	foreach s of local statistics {
+		if !inlist("`s'", "coef", "coefse", "stdcoef", "se", "z", "pvalue", "ll", "ul") {
+			di as err "{bf:`s'} is not allowed in {opt statistics( )}. Choose from: " /*
+			*/ "coef coefse stdcoef se z pvalue ll ul, or all."
+			exit 198
+			}
+		}
 
-local 	N = e(N)			// Store sample size for table heading
+	_irt_setup `varlist', cmd(irt_coef) model(`model') latent(`latent')
+	local alldv "`e(depvar)'"
+	foreach v of local items {
+		local j : list posof "`v'" in alldv
+		local fam : word 1 of `e(family`j')'
+		if !(inlist("`fam'", "bernoulli", "ordinal") | ("`fam'" == "gaussian" & "`e(link`j')'" == "identity")) {
+			local no "`no' `v'"
+			}
+		}
+	if "`no'" != "" {
+		if "`varlist'" != "" | "`: list items - no'" == "" {
+			di as err "{cmd:irt_coef} is for binary (1pl, 2pl), graded response, and continuous items. " /*
+			*/ "These items have no y*:`no'. Use {cmd:irt_me} for their marginal effects."
+			exit 498
+			}
+		local items : list items - no
+		local note "NOTE: items without a y* are left out:`no'."
+		}
 
-if "`e(cmd2)'" == "irt" {
-	local 	lvar "Theta"
-	qui 	irt
-	matrix 	ests = r(table)	// Save table of estimates	
-	}
-else if "`e(cmd)'" == "gsem" {
-	local 	lvar = `" `latent' "'
-	qui 	gsem
-	matrix 	ests = r(table)	// Save table of estimates	
-	}
-else {
-	di as err "Model estimates in memory are not {cmd:irt} or {cmd:gsem}. " /*
-	*/ "Either re-estimate the {cmd:irt} or {cmd:gsem} model of interest " /*
-	*/ "or specify the saved {cmd:irt} or {cmd:gsem} model estimates in " /*
-	*/ "the {opt models( )} option."
-	}
-					
-*Set the options
-if "`decimals'" == "" {
-	local dec = "3"
-	}
-else {
-	local dec = `"`decimals'"'
-	}
-if "`title'" == "" {	
-	local title "y* standardized coefficients (and raw coefficient) from IRT model N=`N'"	
-	}
-else {
-	local title "`title'"
-	}	
-	
-*If no varlist, calculate for all items (DVs)
-if "`varlist'" == "" {
-	local items = "`e(depvar)'"
-	}
-else {
-	local items "`varlist'"
-	}
-	
-*Latent variable name
-if "`latent'" == "" {
-	if "`e(cmd2)'" == "irt" {
-		local lvar "Discrim"
+	tempvar touse wt
+	tempname b V tab
+	quietly generate byte `touse' = e(sample)
+	if `"`e(wexp)'"' != "" {
+		quietly generate double `wt' `e(wexp)' if `touse'
+		local wtopt "wt(`wt')"
 		}
-	else {
-		di as err "If {cmd:gsem} was used to fit the model `model', the name " /*
-		*/ "of the latent variable must be specified in the {opt latent( )} option."
-		exit
-		}
-	}
-	
-else {
-	if "`e(cmd2)'" == "irt" {
-		local lvar "Discrim"
-		di in red "Option {opt latent( )} ignored because model `model' was " /*
-		*/ "fit using the {cmd:irt} command."
-		}
-	else {
-		local lvar = `"`latent'"'
-		}
-	}
-	
-*For now, only allowing binary/ordinal logit/probit	
-local numitems : word count `items'
-local suplinks "logit probit"
-local supfams "bernoulli binomial ordinal"
-forvalues i = 1/`numitems' {
-	local link`i' = "`e(link`i')'"
-	local family`i' = "`e(family`i')'"
-	// check if a supported model
-	if strpos("`suplinks'","`link`i''") & strpos("`supfams'", "`family`i''") { 
-		local exitprog = 0
-		}
-	else {
-		local exitprog = 1
-		di as err "{cmd:irt_me} currently only supports binary and ordinal " /*
-		*/ "logit/probit models for IRT. Model `i' is a {it:`link`i''} " /*
-		*/ "with family {it:`family`i''}"
-		continue, break
-		}
-	}	
-if `exitprog' == 1 {
-	exit
-	}
+	local df = cond(e(df_r) < ., e(df_r), 0)
+	if `"`title'"' == "" local title "y*-standardized coefficients for `latent' (N=`e(N)')"
 
-local 	num_rows : word count `items'					
-matrix 	irttab = J(`num_rows',4,-999)	// Create empty matrix
-local   i = 1							// Matrix row start point
+	_irt_engine, do(coef) latent(`latent') touse(`touse') items(`items') `wtopt' ///
+		b(`b') v(`V') tab(`tab') `sort' stats(`statistics') 					///
+		dec(`=cond("`decimals'" == "", 3, real("0`decimals'"))') 				///
+		labw(`=cond("`labwidth'" == "", 0, real("0`labwidth'"))') 				///
+		statw(`=cond("`statwidth'" == "", 0, real("0`statwidth'"))') `rownum' 	///
+		level(`level') df(`df') title(`title')
 
-foreach v in `items' {
-	if "`link`i''" == "logit" {
-		local vare = (_pi*_pi / 3)
+	if "`note'" != "" di _n as text "`note'"
+	if "`help'" != "" {
+		di ""
+		di as text "Coef     : coefficient (discrimination) as estimated"
+		di as text "Std Coef : change in y*, in SDs, for a one SD increase in `latent'"
+		di as text "SE, test : for the standardized coefficient"
 		}
-	if "`link`i''" == "probit" {
-		local vare = 1
-		}
-	
-	matrix 	irttab[`i', 2] 	= ests["b","`v':`lvar'"]
-	local 	coef`i' 		= irttab[`i', 2]
-	local 	varystar 		= `coef`i'' * `coef`i'' + `vare' 
-	local 	stdcoef`i' 		= `coef`i'' / sqrt(`varystar')
-	matrix 	irttab[`i', 1]	= `stdcoef`i''
-	matrix 	irttab[`i', 3]  = ests["se","`v':`lvar'"]
-	matrix 	irttab[`i', 4]  = ests["pvalue","`v':`lvar'"]
 
-	local ++i
-	}
-	
-if "`sort'" != "" {		// Sort by std. coef
-	mata : st_matrix("irttab", sort(st_matrix("irttab"), 1))
-	}
-
-matrix 	rownames irttab = `items'		// Label rows with var names
-matrix 	colnames irttab = "Std Coef" Coef "Std. Err." P>|z|
-	
-matlist irttab, format(%10.`dec'f) title("`title'") 		
-
-if "`help'" != "" {
-	di _newline
-	di "Std Coef : y* standardized IRT regression coefficient"
-	di "Coef     : IRT raw regression coefficient"
-	di "NOTE     : SE and p-value based on raw regression coefficient"
-	}
-else {
-	}
-	
-end	
+	local N = e(N)
+	quietly estimates store _irt_src
+	capture label variable _est__irt_src "irt_coef: estimation sample of the stored model"
+	if `df' local dof "dof(`df')"
+	ereturn post `b' `V', esample(`touse') obs(`N') `dof'
+	ereturn matrix table = `tab'
+	ereturn local latent "`latent'"
+	ereturn local items "`items'"
+	ereturn local title "`title'"
+	ereturn local cmdline `"`cmdline'"'
+	ereturn local cmd "irt_coef"
+	if "`store'" != "" quietly estimates store `store'
+end

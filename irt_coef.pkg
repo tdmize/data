@@ -1,7 +1,9 @@
 v 3
-d irt_coef - calculates y* standardized coefficients for IRT models
+d irt_coef - y*-standardized coefficients after item response theory (IRT) models
 d Trenton D. Mize, Purdue University
-d Distribution-Date: 20240714
+d Requires: Stata version 16
+d Distribution-Date: 20261215
 f irt_coef/irt_coef.ado
 f irt_coef/irt_coef.sthlp
-
+f irt_me/_irt_setup.ado
+f irt_me/_irt_engine.ado
