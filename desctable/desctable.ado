@@ -1,919 +1,581 @@
-* Author: Trenton Mize & Bianca Manago
-* desctable creates descriptive statistics tables in Excel
-
-*2018-11-12 : Now, if a var label does not exist the varname is used to label
-*	the relevant row. Also, added option to use varnames instead of labels
-*2018-12-02: Group option did not handle non-standard # gaps. This has been
-*	fixed and max width of table increased
+*! desctable v2.0.0 Trenton Mize & Bianca Manago 2026-12-17 | history: CHANGELOG-desctable.md (repo)
 
 capture program drop desctable
-*! desctable v1.0.5 Trenton Mize 2018-12-02
 program define desctable, rclass
 	version 14.1
+	syntax varlist(min=1 numeric fv) [if] [in], FILEname(string) 				///
+		[STATs(string) DECimals(integer 2) listwise group(varname numeric) 		///
+		total BINaryboth title(string) NOTEs(string asis) VARNAMEs PERCent COMMAs 	///
+		modify font(string) FONTSize(real 11) NOTESIze(real 9) txtindent(integer 1) 	///
+		SINGleborder noBORDer SHEETname(string)]
 
-	syntax varlist(min=1 fv) [if] [in], ///
-		FILEname(string) ///		*  these are required options
-		[STATs(string) ///	// these are optional options
-		DECimals(string) listwise title(string) NOTEs(string) ///
-		font(string) FONTSize(string) notesize(string) ///
-		txtindent(string) SINGleborder SHEETname(string) ///
-		group(varlist max=1) VARNAMEs noborder]
+*Check the options before touching the data or the Excel file
+	if !inrange(`decimals', 0, 5) {
+		di as err "{opt decimals( )} must be an integer from 0 to 5."
+		exit 198
+		}
+	if !inrange(`txtindent', 0, 15) {
+		di as err "{opt txtindent( )} must be an integer from 0 to 15."
+		exit 198
+		}
+	if "`total'" != "" & "`group'" == "" {
+		di as err "{opt total} requires {opt group( )}."
+		exit 198
+		}
+	if `"`font'"' == "" local font "Times New Roman"
+	if `"`sheetname'"' == "" local sheetname "Descriptives Table"
+	if strlen(`"`sheetname'"') > 31 {
+		di as err "{opt sheetname( )} can have at most 31 characters."
+		exit 198
+		}
 
-		
-// Default to casewise handling of missing values unless listwise is specified		
-if "`listwise'" == "" {	
-	marksample touse, novarlist 
-	}
+	local valid "mean sd freq n nmiss sum variance median min max range iqr cv semean"
+	local valid "`valid' skewness kurtosis p1 p5 p10 p25 p50 p75 p90 p95 p99"
+	local valid "`valid' svymean svysd svysemean mimean misemean misvymean misvysemean"
+	if "`stats'" == "" local stats "mean sd"
+	foreach s in `=lower("`stats'")' {
+		if inlist("`s'", "v", "var") local s "variance"
+		if "`s'" == "med" local s "median"
+		if "`s'" == "r" local s "range"
+		if inlist("`s'", "sk", "skew") local s "skewness"
+		if inlist("`s'", "k", "kur", "kurt") local s "kurtosis"
+		if !`: list s in valid' {
+			di as err "{bf:`s'} is not allowed in {opt stats( )}. Choose from: `valid'"
+			exit 198
+			}
+		local statlist "`statlist' `s'"
+		}
+	local statlist : list uniq statlist
+	local ns : word count `statlist'
+	forvalues s = 1/`ns' {
+		local stat : word `s' of `statlist'
+		local p_`stat' = `s'
+		}
 
-else {
-	marksample touse
-	}
-	
-	
-***********************************
-// Check Options / Report Errors //	
-***********************************
+*Excel file, with or without .xlsx in the name
+	if lower(substr(`"`filename'"', -5, .)) == ".xlsx" {
+		local filename = substr(`"`filename'"', 1, strlen(`"`filename'"') - 5)
+		}
+	mata: st_local("file", _desctable_path(st_local("filename") + ".xlsx"))
+	mata: st_local("locked", strofreal(_desctable_locked(st_local("file"))))
+	if `locked' {
+		di as err `"`file' cannot be changed. If it is open in Excel, close it and try again."'
+		exit 603
+		}
 
-*Error out if if/in qualifiers specify no obs
-qui count if `touse'
-	local N = `r(N)'
-	
-	if `r(N)' == 0 {
-	error 2000
-	}
+*Rows of the table
+	local nr = 0
+	local nv = 0
+	foreach v of local varlist {
+		local pre ""
+		local name "`v'"
+		if regexm("`v'", "^(.*)[.]([^.]*)$") {
+			local pre = regexs(1)
+			local name = regexs(2)
+			}
+		if strpos("`v'", "#") | !(inlist("`pre'", "", "c", "i") | regexm("`pre'", "^i?b")) {
+			di as err "{bf:`v'} is not allowed. Use {bf:i.} for binary and nominal variables " ///
+				"and no prefix for continuous variables."
+			exit 198
+			}
+		local lab ""
+		if "`varnames'" == "" local lab : variable label `name'
+		if `"`lab'"' == "" local lab "`name'"
+		local vars "`vars' `name'"
+		local ++nv
+		local ++nr
+		local row`nv' = `nr'
+		local type`nr' "c"
+		local rname "`name'"
 
-*Define which stats to calculaute; default is to report mean/prop and SD
-if "`stats'" == "" {
-	local statlist = "mean sd"
-	}
+		if !inlist("`pre'", "", "c") {
+			capture assert `name' == floor(`name') if `name' < .
+			if _rc {
+				di as err "{bf:`name'} has values that are not integers and cannot be used with {bf:i.}"
+				exit 452
+				}
+			qui levelsof `name', local(levels`nv')
+			local nlev : word count `levels`nv''
+			if `nlev' == 0 {
+				di as err "{bf:`name'} has no nonmissing values."
+				exit 2000
+				}
+			if `nlev' == 2 & "`binaryboth'" == "" {
+				local hi : word 2 of `levels`nv''
+				if "`levels`nv''" != "0 1" {		// Name the category if not coded 0/1
+					local cat : label (`name') `hi'
+					local lab `"`lab' (`cat')"'
+					}
+				local levels`nv' "`hi'"
+				local type`nr' "p"
+				local rname "`hi'.`name'"
+				}
+			else {
+				local type`nr' "h"
+				foreach l of local levels`nv' {
+					local ++nr
+					local cat : label (`name') `l'
+					local lab`nr' `"    `cat'"'
+					local type`nr' "p"
+					local rname "`rname' `l'.`name'"
+					}
+				}
+			}
+		local lab`row`nv'' `"`lab'"'
+		local rnames "`rnames' `rname'"
+		}
 
-else {
-	local statlist = `" `stats' "'
-	}	
-
-local numstats 	: word count `statlist'	
-
-*Error out if svy/mi stat is requested but data is not svyset/mi set
-forvalues s = 1/`numstats' {
-
-local stat 	: word `s' of `statlist'
-
-if "`stat'" == "svymean" | "`stat'" == "svysemean" {
-	qui svyset
-	local svysetting = "`r(settings)'"
-		
-	if "`svysetting'" == ", clear" {
-	di as err "{cmd:svy} statistic requested but data is not {cmd:svyset}."
-	di as err "Use {cmd:svyset} to set survey design settings for data."
-	exit
-	}
-	}
-
-if "`stat'" == "mimean" | "`stat'" == "misemean" ///
-		| "`stat'" == "misvymean" | "`stat'" == "misvysemean" {
+*Sample: samp is if/in; touse adds listwise and group(), and excludes imputed data
+	local svyset "svymean svysd svysemean"
+	local miset "mimean misemean"
+	local misvyset "misvymean misvysemean"
+	foreach f in svy mi misvy {
+		local need`f' : list statlist & `f'set
+		}
+	marksample samp, novarlist
+	if "`needsvy'`needmi'`needmisvy'" != "" {
+		tempname hold
+		_estimates hold `hold', restore nullok
+		}
 	qui mi query
-	local mistyle = r(style)
-	
-	if "`mistyle'" == "." {
-	di as err "{cmd:mi} statistic requested but data is not {cmd:mi set}."
-	di as err "Use {cmd:mi set} to set imputation settings for data."
-	exit
-	}
-	}
+	local style "`r(style)'"
+	if "`needmi'`needmisvy'" != "" & inlist("`style'", "wide", "flongsep") {
+		preserve
+		qui mi convert mlong, clear
+		local style "mlong"
+		local converted "yes"
+		}
+	tempvar touse complete
+	qui gen byte `touse' = `samp'
+	if inlist("`style'", "mlong", "flong") {
+		qui replace `touse' = 0 if _mi_m > 0
+		}
+	if "`group'" != "" {
+		capture assert `group' == floor(`group') if `group' < .
+		if _rc {
+			di as err "{bf:`group'} has values that are not integers and cannot be used in {opt group( )}."
+			exit 452
+			}
+		qui count if `touse' & `group' >= .
+		if r(N) > 0 {
+			di in yellow "`r(N)' observations are missing on {bf:`group'} and are not in the table."
+			}
+		markout `touse' `group'
+		}
+	if "`listwise'" != "" markout `touse' `vars'
+	qui count if `touse'
+	if r(N) == 0 error 2000
+	local N = r(N)
+	local nfmt = cond("`commas'" == "", "%15.0f", "%15.0fc")
 
-*Error out if mi stat is requested and group option is specified
-if "`group'" != "" {
-	if "`stat'" == "mimean" | "`stat'" == "misemean" | "`stat'" == "misvymean" ///
-		| "`stat'" == "misvysemean" {
+*Columns of the table
+	local ng = 0
+	if "`group'" != "" {
+		qui levelsof `group' if `touse', local(glevels)
+		local vallab : value label `group'
+		foreach l of local glevels {
+			local ++ng
+			local gif`ng' "& `group' == `l'"
+			local glab : label (`group') `l'
+			if "`vallab'" == "" local glab "`group' = `l'"
+			qui count if `touse' `gif`ng''
+			local ghead`ng' `"`glab' (n = `=strtrim(string(r(N), "`nfmt'"))')"'
+			local eqs "`eqs' `group'_`l'"
+			}
+		if "`total'" != "" {
+			local ++ng
+			local gif`ng' "& `group' < ."
+			local ghead`ng' `"Total (n = `=strtrim(string(`N', "`nfmt'"))')"'
+			local eqs "`eqs' total"
+			}
+		}
+	else local ng = 1
+	local nc = `ns'*`ng'
 
-	di as err "You specified both a {opt mi} statistic and the {opt group} option."
-	di as err "This is reasonable, but not currently supported by {cmd:desctable}."
-	di as err "If you can figure out how to program this, you can be third author."
-	exit
-	}
-	}
+*Messages about the sample size
+	if "`listwise'" != "" {
+		di in yellow "With the {opt listwise} option, the sample size reported at the top of the table"
+		di in yellow "is the # of complete observations for the variables specified"
+		di in yellow "(i.e. # of obs with no missing data)."
+		}
+	qui gen byte `complete' = `touse'
+	markout `complete' `vars'
+	qui count if `touse' & !`complete'
+	local ninc = r(N)
+	if `ninc' > 0 {
+		di in yellow "Sample size reported at the top of the table is # of total observations in the data."
+		if "`needmi'`needmisvy'" != "" {
+			di in yellow "Most statistics reported by {cmd:desctable} utilize only complete observations;"
+			di in yellow "any {cmd:mi} statistic also utilizes imputed data."
+			di _newline in yellow "To view the # of complete, incomplete, and imputed observations use {stata mi describe:mi describe}."
+			}
+		else {
+			local uvars : list uniq vars
+			foreach v of local uvars {
+				qui count if `touse' & `v' >= .
+				if r(N) > 0 local missvars "`missvars' `v'"
+				}
+			di _newline in red "The sample size varies across variables in the table due to missing data."
+			di in red "`ninc' observations have some missing data on variables in the table."
+			di in red " - Variables with missing data are:"
+			di in yellow "   `missvars'"
+			di _newline in yellow "Use the {opt stats(n)} option to show the # of non-missing obs for each variable."
+			di in yellow "Use the {opt listwise} option to exclude observations with any missing data."
+			}
+		}
+
+*What each statistic for continuous variables is after summarize
+	local x_mean "r(mean)"
+	local x_sd "r(sd)"
+	local x_sum "r(sum)"
+	local x_variance "r(Var)"
+	local x_min "r(min)"
+	local x_max "r(max)"
+	local x_range "r(max) - r(min)"
+	local x_cv "r(sd)/r(mean)"
+	local x_semean "r(sd)/sqrt(r(N))"
+	local x_skewness "r(skewness)"
+	local x_kurtosis "r(kurtosis)"
+	local x_median "r(p50)"
+	local x_iqr "r(p75) - r(p25)"
+	foreach p in 1 5 10 25 50 75 90 95 99 {
+		local x_p`p' "r(p`p')"
+		}
+	local simple "mean sd freq n nmiss sum variance min max range cv semean `svyset' `miset' `misvyset'"
+	if "`: list statlist - simple'" != "" local detail ", detail"
+
+*Calculate the statistics
+	tempname R T S
+	matrix `R' = J(`nr', `nc', .)
+	forvalues i = 1/`nv' {
+		local v : word `i' of `vars'
+		local top = `row`i''
+		local first = `top' + ("`type`top''" == "h")
+		local items "`v'"
+		if "`levels`i''" != "" {					// One 0/1 variable per category
+			local items ""
+			foreach l of local levels`i' {
+				tempvar x
+				qui gen byte `x' = `v' == `l' if `v' < .
+				local items "`items' `x'"
+				}
+			}
+
+		forvalues g = 1/`ng' {
+			local c0 = (`g' - 1)*`ns'
+			local on "`touse' `gif`g''"
+			qui count if `on' & `v' >= .
+			if "`p_nmiss'" != "" matrix `R'[`top', `c0' + `p_nmiss'] = r(N)
+			qui count if `on' & `v' < .
+			local n = r(N)
+			if "`p_n'" != "" matrix `R'[`top', `c0' + `p_n'] = `n'
+
+			if "`levels`i''" == "" & `n' > 0 {
+				qui summarize `v' if `on' `detail'
+				foreach stat of local statlist {
+					if "`x_`stat''" != "" matrix `R'[`top', `c0' + `p_`stat''] = `x_`stat''
+					}
+				}
+			if "`levels`i''" != "" {				// Categories with no one are left blank
+				local j = `first'
+				foreach x of local items {
+					qui count if `on' & `x' == 1
+					if r(N) > 0 {
+						if "`p_freq'" != "" matrix `R'[`j', `c0' + `p_freq'] = r(N)
+						if "`p_mean'" != "" matrix `R'[`j', `c0' + `p_mean'] = r(N)/`n'
+						}
+					local ++j
+					}
+				}
+
+			foreach f in svy mi misvy {
+				if "`need`f''" == "" continue
+				if "`f'" != "svy" local on "`samp' `gif`g''"
+				local use ""
+				local rows ""
+				local j = `first' - 1
+				foreach x of local items {
+					local ++j
+					if "`levels`i''" != "" {		// 0% is blank and 100% is 1
+						qui count if `on' & `x' == 1
+						if r(N) == 0 continue
+						qui count if `on' & `x' == 0
+						if r(N) == 0 {
+							if "`p_`f'mean'" != "" matrix `R'[`j', `c0' + `p_`f'mean'] = 1
+							continue
+							}
+						}
+					else {
+						qui count if `on' & `x' < .
+						if r(N) == 0 continue
+						}
+					local use "`use' `x'"
+					local rows "`rows' `j'"
+					}
+				if "`use'" == "" continue
+
+				if "`f'" == "svy"   qui svy, subpop(if `on'): mean `use'
+				if "`f'" == "mi"    qui mi estimate: mean `use' if `on'
+				if "`f'" == "misvy" qui mi estimate: svy, subpop(if `on'): mean `use'
+				matrix `T' = r(table)
+				local k = 0
+				foreach j of local rows {
+					local ++k
+					if "`p_`f'mean'" != "" matrix `R'[`j', `c0' + `p_`f'mean'] = `T'[1, `k']
+					}
+				if "`levels`i''" == "" {
+					if "`p_`f'semean'" != "" matrix `R'[`top', `c0' + `p_`f'semean'] = `T'[2, 1]
+					if "`f'" == "svy" & "`p_svysd'" != "" {
+						qui estat sd
+						matrix `S' = r(sd)
+						matrix `R'[`top', `c0' + `p_svysd'] = `S'[1, 1]
+						}
+					}
+				}
+			}
+		if "`levels`i''" != "" drop `items'
+		}
+	if "`converted'" != "" restore
+
+*Column headings, title, and notes
+	local h_mean = cond("`percent'" == "", "Mean/Prop.", "Mean/Pct.")
+	local h_sd "SD"
+	local h_freq "Freq."
+	local h_n "n"
+	local h_nmiss "Missing"
+	local h_sum "Sum"
+	local h_variance "Var."
+	local h_median "Median"
+	local h_min "Min."
+	local h_max "Max."
+	local h_range "Range"
+	local h_iqr "IQR"
+	local h_cv "SD/Mean"
+	local h_semean "SE(Mean)"
+	local h_skewness "Skew."
+	local h_kurtosis "Kurtosis"
+	local h_p1 "1st Perc."
+	foreach p in 5 10 25 50 75 90 95 99 {
+		local h_p`p' "`p'th Perc."
+		}
+	local h_svymean "Svy. Mean"
+	local h_svysd "Svy. SD"
+	local h_svysemean "Svy. SE(Mean)"
+	local h_mimean "MI Mean"
+	local h_misemean "MI SE(Mean)"
+	local h_misvymean "MI Svy. Mean"
+	local h_misvysemean "MI Svy. SE(Mean)"
+
+	if `"`title'"' == "" {
+		local title "Table #: Descriptive Statistics (N = `=strtrim(string(`N', "`nfmt'"))')"
+		}
+	while `"`notes'"' != "" {						// Join notes given as several strings
+		gettoken piece notes : notes
+		local notetext `"`notetext' `piece'"'
+		}
+	local notetext = strtrim(`"`notetext'"')
+
+*Write the Excel file; merge cells with putexcel because its xl() name differs by Stata version
+	local toprow = cond("`group'" == "", 3, 2)
+	local noterow = `nr' + 5
+	mata: _desctable_write("`R'")
+	mata: st_local("last", numtobase26(`nc' + 2))
+	qui putexcel set "`file'", sheet("`sheetname'") modify
+	qui putexcel B`toprow':`last'`toprow', merge
+	if "`group'" != "" & `ns' > 1 {
+		forvalues g = 1/`ng' {
+			mata: st_local("left", numtobase26(3 + (`g' - 1)*`ns'))
+			mata: st_local("right", numtobase26(2 + `g'*`ns'))
+			qui putexcel `left'3:`right'3, merge
+			}
+		}
+	if `"`notetext'"' != "" qui putexcel B`noterow':`last'`noterow', merge
+	capture putexcel clear
+
+	di _newline as txt "Descriptive statistics table has been saved as:"
+	di as txt `"  {browse "`file'"}"'
+
+	capture matrix rownames `R' = `rnames'
+	forvalues g = 1/`ng' {
+		local cnames "`cnames' `statlist'"
+		forvalues s = 1/`ns' {
+			local ceqs "`ceqs' `: word `g' of `eqs''"
+			}
+		}
+	capture matrix colnames `R' = `cnames'
+	if "`group'" != "" capture matrix coleq `R' = `ceqs'
+	return local filename `"`file'"'
+	return scalar N = `N'
+	return matrix table = `R'
+end
+
+version 14.1
+mata:
+
+// Full path of the Excel file
+string scalar _desctable_path(string scalar file)
+{
+	return(pathisabs(file) ? file : pathjoin(pwd(), file))
 }
 
-*Explain reported N when listwise option is used
-if "`listwise'" != "" {	
-	di in yellow "With the {opt listwise} option, the sample size reported at the top of the table"
-	di in yellow "is the # of complete observations for the variables specified"
-	di in yellow "(i.e. # of obs with no missing data)." 
-	}
-	
-*Give warning message in output if sample size varies across vars
-local missvarlist " "
-foreach v in `varlist' {
-	fvexpand `v' 
-	local numcats : word count `r(varlist)' 
-	
-	if `numcats' >= 2 {
-		local varname = substr("`v'", 3, .)		// Strip the i. prefix
+// 1 if the file exists but cannot be written, as when it is open in Excel
+real scalar _desctable_locked(string scalar file)
+{
+	real scalar fh
+
+	if (!fileexists(file)) return(0)
+	fh = _fopen(file, "rw")
+	if (fh < 0) return(1)
+	fclose(fh)
+	return(0)
+}
+
+// Write the table; labels and options are read from the locals in desctable
+void _desctable_write(string scalar Rname)
+{
+	class xl scalar		b
+	real matrix			R
+	real rowvector		w, span
+	real scalar			i, j, g, nr, nc, ns, ng, top, bot, last, c1, c2
+	real scalar			fs, nfs, ind, dec, isint, ispct, len, need, lines
+	string scalar		file, sheet, font, line, dot, comma, stat, fmt, sfmt
+	string scalar		title, notes
+	string rowvector	stats
+	string colvector	sheets, labs, heads
+
+	R     = st_matrix(Rname)
+	nr    = rows(R)
+	nc    = cols(R)
+	stats = tokens(st_local("statlist"))
+	ns    = cols(stats)
+	ng    = nc/ns
+	file  = st_local("file")
+	sheet = st_local("sheetname")
+	font  = st_local("font")
+	title = st_local("title")
+	notes = st_local("notetext")
+	fs    = strtoreal(st_local("fontsize"))
+	nfs   = strtoreal(st_local("notesize"))
+	ind   = strtoreal(st_local("txtindent"))
+	dec   = strtoreal(st_local("decimals"))
+	comma = st_local("commas")
+	line  = (st_local("singleborder") == "" ? "double" : "thin")
+	top   = strtoreal(st_local("toprow"))
+	bot   = nr + 4
+	last  = nc + 2
+	span  = (2, last)
+
+	labs = J(nr, 1, "")
+	for (i=1; i<=nr; i++) labs[i] = st_local("lab" + strofreal(i))
+	heads = J(ng, 1, "")
+	if (st_local("group") != "") {
+		for (g=1; g<=ng; g++) heads[g] = st_local("ghead" + strofreal(g))
 	}
 
+	// New workbook, or an empty sheet in the existing one with modify
+	if (fileexists(file) & st_local("modify") == "") unlink(file)
+	if (fileexists(file)) {
+		b.load_book(file)
+		sheets = b.get_sheets()
+		if (anyof(sheets, sheet)) {
+			if (rows(sheets) == 1) b.add_sheet("desctable_temp")
+			b.delete_sheet(sheet)
+			b.add_sheet(sheet)
+			if (rows(sheets) == 1) b.delete_sheet("desctable_temp")
+		}
+		else b.add_sheet(sheet)
+	}
 	else {
-		local varname = "`v'"
+		b.set_error_mode("off")
+		b.create_book(file, sheet, "xlsx")
+		if (b.get_last_error() != 0) {
+			errprintf("%s could not be created. Check that the folder exists.\n", file)
+			exit(603)
+		}
+		b.set_error_mode("on")
 	}
-local missvarlist " `missvarlist' `varname' "
+	b.set_mode("open")
+	b.set_sheet(sheet)
+
+	// Contents
+	b.put_string(top, 2, title)
+	b.put_string(5, 2, labs)
+	for (j=1; j<=nc; j++) {
+		b.put_string(4, 2+j, st_local("h_" + stats[mod(j-1, ns) + 1]))
+		for (i=1; i<=nr; i++) {
+			if (R[i,j] < .) b.put_number(4+i, 2+j, R[i,j])
+		}
+	}
+	for (g=1; g<=ng; g++) {
+		if (heads[g] != "") b.put_string(3, 3 + (g-1)*ns, heads[g])
+	}
+	if (notes != "") b.put_string(bot+1, 2, notes)
+
+	// Fonts, alignment, and borders
+	b.set_font((top, bot), span, font, fs)
+	b.set_font_bold(top, span, "on")
+	b.set_horizontal_align((top, bot), 2, "left")
+	b.set_horizontal_align((4, bot), (3, last), "right")
+	b.set_text_indent((4, bot), (3, last), ind)
+	for (i=1; i<=nr; i++) {
+		if (st_local("type" + strofreal(i)) == "h") {
+			b.set_font_italic(4+i, 2, "on")
+			b.set_font_underline(4+i, 2, "on")
+		}
+	}
+	b.set_bottom_border(top, span, line)
+	b.set_bottom_border(4, span, "thin")
+	b.set_bottom_border(bot, span, line)
+	if (heads[1] != "") {
+		b.set_horizontal_align(3, (3, last), "center")
+		for (g=1; g<=ng; g++) {
+			c2 = 2 + g*ns
+			b.set_font_underline(3, (c2 - ns + 1, c2), "on")
+			if (g < ng & st_local("border") == "") b.set_right_border((3, bot), c2, "dotted")
+		}
+	}
+
+	// Number formats, and the width each column needs
+	w = J(1, last, 0)
+	w[2] = .95*max(udstrlen(labs)) + 1
+	dot  = (dec > 0 ? "." + dec*"0" : "")
+	for (j=1; j<=nc; j++) {
+		stat  = stats[mod(j-1, ns) + 1]
+		isint = anyof(("n", "freq", "nmiss"), stat)
+		len   = .95*udstrlen(st_local("h_" + stat))
+		for (i=1; i<=nr; i++) {
+			ispct = (st_local("percent") != "" & st_local("type" + strofreal(i)) == "p" &
+				anyof(("mean", "svymean", "mimean", "misvymean"), stat))
+			if (ispct)				fmt = "0" + dot + "%"
+			else if (isint | !dec)	fmt = (comma == "" ? "0" : "#,##0")
+			else					fmt = (comma == "" ? "#" : "#,###") + dot
+			b.set_number_format(4+i, 2+j, fmt)
+			sfmt = "%20." + strofreal(isint ? 0 : dec) + "f" + (comma == "" ? "" : "c")
+			if (R[i,j] < .) len = max((len, strlen(strtrim(strofreal(R[i,j], sfmt))) + 2*ispct))
+		}
+		w[2+j] = max((8, len + 1.3*ind + 1))
+	}
+	for (g=1; g<=ng; g++) {
+		c1   = 3 + (g-1)*ns
+		c2   = 2 + g*ns
+		need = .95*udstrlen(heads[g]) + 2
+		len  = sum(w[|1,c1 \ 1,c2|])
+		if (len < need) w[|1,c1 \ 1,c2|] = w[|1,c1 \ 1,c2|]*(need/len)
+	}
+	need = min((udstrlen(title) + 2, 60))
+	if (sum(w) < need) w[2] = w[2] + need - sum(w)
+	w = w*(fs/11)
+	for (j=2; j<=last; j++) b.set_column_width(j, j, min((w[j], 100)))
+
+	// Notes, with the row tall enough to show all of the text
+	if (notes != "") {
+		b.set_font(bot+1, span, font, nfs)
+		b.set_horizontal_align(bot+1, span, "left")
+		b.set_vertical_align(bot+1, span, "top")
+		b.set_text_wrap(bot+1, span, "on")
+		lines = ceil(.95*udstrlen(notes)*(nfs/11)/sum(w))
+		b.set_row_height(bot+1, bot+1, min((lines*nfs*1.35 + 3, 400)))
+	}
+	b.close_book()
 }
-
-qui misstable patterns `missvarlist' if `touse', asis
-local missvars = r(vars) 	
-local missnum = r(N_incomplete)
-
-if `missnum' != 0 {
-
-	if strpos("`statlist'", "mimean") |  strpos("`statlist'", "misemean") | ///
-			strpos("`statlist'", "misvy") {
-	
-	di in yellow "Sample size reported at the top of the table is # of total observations in the data."
-	di in yellow "Most statistics reported by {cmd:desctable} utilize only complete observations;"
-	di in yellow "any {cmd:mi} statistic also utilizes imputed data." 
-	di _newline(1)
-	di in yellow "To view the # of complete, incomplete, and imputed observations use {stata mi describe:mi describe}."
-	}
-		
-	else {
-	di in yellow "Sample size reported at the top of the table is # of total observations in the data."
-	di _newline(1)
-	di in red "The sample size varies across variables in the table due to missing data."
-	di in red "`missnum' observations have some missing data on variables in the table."
-	di in red " - Variables with missing data are:"
-	di in yellow `"    `missvars' "'
-	di _newline(1)
-	di in yellow "Use the {opt stat(n)} option to show the # of non-missing obs for each variable."
-	di in yellow "Use the {opt listwise} option to exclude observations with any missing data."
-	}
-}
-		
-*Create blank excel sheet - name based on filename() specification
-*	name the individual sheet if specified
-if "`sheetname'" == "" {
-	qui putexcel set "`filename'.xlsx", sheet("Descriptives Table") replace
-	}
-
-else {
-	local nametext = `"`sheetname'"'
-	qui putexcel set "`filename'.xlsx", sheet("`nametext'") replace
-	}
-
-*Set fonts/sizes for table
-if "`font'" == "" {
-	local fonttype = "timesnewroman"
-	}
-
-else {
-	local fonttype = `" `font' "'
-	}
-
-if "`fontsize'" == "" {
-	local fsize = "11"
-	}
-
-else {
-	local fsize = `" `fontsize' "'
-	}
-
-if "`notesize'" == "" {
-	local notefsize = "9"
-	}
-  
-else {
-	local notefsize = `" `notesize' "'
-	}
-	
-*Set the indentation of numbers from right side of column
-if "`txtindent'" == "" {
-	local indent = "1"
-	}
-
-else {
-	local indent = `" `txtindent' "'
-	}
-	
-*Set the format of numbers (e.g. number of decimal places)
-if "`decimals'" == "" {
-	local nfmt = "#.00"
-	}
-
-if "`decimals'" == "0" {
-	local nfmt = "#"
-	}
-	
-if "`decimals'" == "1" {
-	local nfmt = "#.0"
-	}
-
-if "`decimals'" == "2" {
-	local nfmt = "#.00"
-	}
-	
-if "`decimals'" == "3" {
-	local nfmt = "#.000"
-	}
-	
-if "`decimals'" == "4" {
-	local nfmt = "#.0000"
-	}
-	
-if "`decimals'" == "5" {
-	local nfmt = "#.00000"
-	}
-	
-*Formats for the numbers and labels
-local nformat "nformat("`nfmt'") txtindent(`indent') right font("`fonttype'", "`fsize'")"
-local fformat "nformat(#) txtindent(`indent') right font("`fonttype'", "`fsize'")"
-local lformat "left font("`fonttype'", "`fsize'")"
-
-*Option to set single line formatting for borders of table (double is default)
-if "`singleborder'" == "" {
-	local lineset = "double"
-	}
-else {
-	local lineset = ""
-	}	
-	
-	
-// Determine # of rows needed in table //
-local numrows = 0
-			
-foreach v in `varlist' {
-	fvexpand `v' 
-	local numcats : word count `r(varlist)' 
-	
-*For continuous vars	
-if `numcats' == 1 {
-	local numrows = `numrows' + 1
-	}
-	
-*For binary vars
-if `numcats' == 2 {
-	local numrows = `numrows' + 1
-	}
-	
-*For nominal (3+ category) vars
-*NOTE: Adding an extra row for the variable label above the categories
-if `numcats' >= 3 {
-	local numrows = `numrows' + `numcats' + 1
-	}
-}	
-
-
-******************************************
-// Label the rows with var/value labels //				
-******************************************
-if "`varnames'" == "" {
-	local uselabels = 1
-	}
-else {
-	local uselabels = 0
-	}	
-	
-local rownum = 5	// starting on Excel's 5th row so space for headings
-
-*Count categories to determine if var is continuous, binary, or nominal	
-foreach v in `varlist' {
-	fvexpand `v'
-	local numcats : word count `r(varlist)' 
-
-*For continuous vars	
-if `numcats' == 1 {
-	
-	qui ds `v', has(varlabel)
-	if "`r(varlist)'" !=  "" & `uselabels' == 1 {
-		local clab: variable label `v'
-		}
-	else {
-		local clab `v' 
-		}
-	qui putexcel B`rownum' = "`clab'", `lformat'
-	local ++rownum
-	}
-	
-
-*For binary vars
-if `numcats' == 2 {
-
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-	
-	qui ds `varname', has(varlabel)
-	if "`r(varlist)'" !=  "" & `uselabels' == 1 {
-		local blab: variable label `varname'
-		}
-	else {
-		local blab `varname' 
-		}		
-	qui putexcel B`rownum' = "`blab'", `lformat'
-	local 	++rownum	
-	}
-	
-	
-*For nominal (3+ category) vars
-if `numcats' >= 3 {
-
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-
-	*Label the overall variable
-	qui ds `varname', has(varlabel)
-	if "`r(varlist)'" !=  "" & `uselabels' == 1 {
-		local nomlab: variable label `varname'
-		}
-	else {
-		local nomlab `varname' 
-		}		
-	
-	qui putexcel B`rownum' = "`nomlab'", `lformat' italic underline
-	local ++ rownum		// new row so each category is below
-	
-	*Label each individual category
-	qui levelsof `varname', local(levels)
-	
-	qui ds `varname', has(vallabel)
-	if "`r(varlist)'" !=  "" {
-		local lbe : value label `varname'
-	
-		foreach i of local levels {
-			local c`i' : label `lbe' `i'
-			qui putexcel B`rownum' = "    `c`i''", `lformat'		
-		
-			local ++ rownum	
-		}
-	}
-	else {
-		foreach i of local levels {
-			local c`i' "`i'"
-			qui putexcel B`rownum' = "    `c`i''", `lformat'	
-		
-			local ++ rownum	
-		}	
-	}	
-	}
-}	
-
-
-**************************************
-// Parse the group( ) options //				
-**************************************
-if "`group'" == "" {
-	local groupspec = ""
-	local numgroups = 1
-	}
-
-else {
-
-	fvexpand i.`group'
-	local numgroups : word count `r(varlist)' 
-	local groupspec = `" & `group' == "'
-	local groupname = " `group' "
-	
-	forvalues i = 1/`numgroups' {
-		qui levelsof `group', local(groupcats)
-		
-		local grp`i' 		: word `i' of `groupcats'
-		local grpnum`i'		: word `i' of `groupcats'
-	}
-}	
-
-	
-**************************************
-// Calculate descriptive statistics //				
-**************************************
-
-*Create temporary DV to use in regress for estat sum	
-tempvar 	y
-qui gen 	`y' = runiform()
-
-*Set column #s (letters in Excel) based on number of stats/group 	
-local letters `" "C" "D" "E" "F" "G" "H" "I" "J" "K" "L" "M" "N" "O" "P" "Q" "'
-local letters `"`letters' "R" "S" "T" "U" "V" "W" "X" "Y" "Z" "'
-local letters `"`letters' "AA" "AB" "AC" "AD" "AE" "AF" "AG" "AH" "AI" "AJ" "'
-local letters `"`letters' "AK" "AL" "AM" "AN" "AO" "AP" "AQ" "AR" "AS" "AT" "'
-local letters `"`letters' "AU" "AV" "AW" "AX" "AY" "AZ" "'
-local letters `"`letters' "BA" "BB" "BC" "BD" "BE" "BF" "BG" "BH" "BI" "BJ" "'
-local letters `"`letters' "BK" "BL" "BM" "BN" "BO" "BP" "BQ" "BR" "BS" "BT" "'
-local letters `"`letters' "BU" "BV" "BW" "BX" "BY" "BZ" "'
-local letters `"`letters' "CA" "CB" "CC" "CD" "CE" "CF" "CG" "CH" "CI" "CJ" "'
-local letters `"`letters' "CK" "CL" "CM" "CN" "CO" "CP" "CQ" "CR" "CS" "CT" "'
-local letters `"`letters' "CU" "CV" "CW" "CX" "CY" "CZ" "'
-local letters `"`letters' "DA" "DB" "DC" "DD" "DE" "DF" "DG" "DH" "DI" "DJ" "'
-local letters `"`letters' "DK" "DL" "DM" "DN" "DO" "DP" "DQ" "DR" "DS" "DT" "'
-local letters `"`letters' "DU" "DV" "DW" "DX" "DY" "DZ" "'
-
-local rownum 	= 5	// starting on Excel's 5th row so space for headings
-
-	
-// Loop through each group
-forvalues k = 1/`numgroups' { 
-
-// Loop through requested stats //
-forvalues i = 1/`numstats' {
-
-*Put next group's stats to the right of the preceeding group
-local letnum 	= `i' + `numstats' * (`k' - 1)
-
-local letter 	: word `letnum' of `letters'
-local stat 		: word `i' of `statlist'
-
-*Label the current column with nicer formatted stat name
-local meancol 		= "Mean/Prop."
-local sdcol 		= "SD  "
-local ncol 			= "n  "
-local freqcol 		= "Freq.  "
-local countcol 		= "Freq.  "
-local mincol 		= "Min.  "
-local maxcol 		= "Max.  "
-local sumcol 		= "Sum  "
-local rangecol 		= "Range  "
-local rcol 			= "Range  "
-local variancecol 	= "Var.  "
-local varcol 		= "Var.  "
-local vcol 			= "Var.  "
-local cvcol 		= "SD/Mean"
-local semeancol 	= "SE(Mean)"
-local skewnesscol 	= "Skew.  "
-local skewcol 		= "Skew.  "
-local kurtosiscol	= "Kurtosis"
-local kurcol 		= "Kurtosis"
-local kcol 			= "Kurtosis"
-local mediancol 	= "Median"
-local medcol 		= "Median"
-local p1col 		= "1st Perc."
-local p5col 		= "5th Perc."
-local p10col 		= "10th Perc."
-local p25col 		= "25th Perc."
-local p50col 		= "50th Perc."
-local p75col 		= "75th Perc."
-local p90col		= "90th Perc."
-local p95col 		= "95th Perc."
-local p99col 		= "99th Perc."
-local iqrcol 		= "IQR  "
-local svymeancol 	= "Svy. Mean"
-local svysemeancol	= "Svy. SE(Mean)"
-local mimeancol		= "MI Mean"
-local misemeancol	= "MI SE(Mean)"
-local misvymeancol	= "MI Svy. Mean"
-local misvysemeancol = "MI Svy. SE(Mean)"
-
-qui putexcel `letter'4 = `" ``stat'col' "', ///
-			right font("`fonttype'", "`fsize'")
-
-
-*Count categories to determine if var is continuous, binary, or nominal	
-foreach v in `varlist' {
-	fvexpand `v'
-	local numcats : word count `r(varlist)' 
-
-
-*************************	
-// For continuous vars //	
-*************************	
-
-if `numcats' == 1 & "`stat'" != "freq" & "`stat'" != "count" ///
-		& "`stat'" != "n" & "`stat'" != "svymean" ///
-		& "`stat'" != "svysemean" & "`stat'" != "mimean" ///
-		& "`stat'" != "misemean" & "`stat'" != "misvymean"  ///
-		& "`stat'" != "misvysemean" {
-	
-	qui tabstat `v' if `touse' `groupspec' `grpnum`k'', stat("`stat'") save
-	mat temp = r(StatTotal)
-
-	local statcon = temp[1,1]
-	qui putexcel `letter'`rownum' = `statcon', `nformat'
-	
-	local ++rownum
-	}
-
-else if `numcats' == 1 & "`stat'" == "n" {
-	
-	qui tabstat `v' if `touse' `groupspec' `grpnum`k'', stat("`stat'") save
-	mat temp = r(StatTotal)
-
-	local ncon = temp[1,1]
-	qui putexcel `letter'`rownum' = `ncon', `fformat'
-	
-	local ++rownum
-	}
-	
-else if `numcats' == 1 & "`stat'" == "svymean" {
-	
-	qui svy: mean `v' if `touse' `groupspec' `grpnum`k''
-	mat temp = r(table)
-
-	local smeancon = temp[1,1]
-	qui putexcel `letter'`rownum' = `smeancon', `nformat'
-	
-	local ++rownum
-	}
-	
-else if `numcats' == 1 & "`stat'" == "svysemean" {
-	
-	qui svy: mean `v' if `touse' `groupspec' `grpnum`k''
-	mat temp = r(table)
-
-	local secon = temp[2,1]
-	qui putexcel `letter'`rownum' = `secon', `nformat'
-	
-	local ++rownum
-	}
-		
-else if `numcats' == 1 & "`stat'" == "mimean" {
-	
-	qui mi est: mean `v' if `touse' `groupspec' `grpnum`k''
-	mat temp = r(table)
-
-	local mimeancon = temp[1,1]
-	qui putexcel `letter'`rownum' = `mimeancon', `nformat'
-	
-	local ++rownum
-	}
-
-else if `numcats' == 1 & "`stat'" == "misemean" {
-	
-	qui mi est: mean `v' if `touse' `groupspec' `grpnum`k''
-	mat temp = r(table)
-
-	local misecon = temp[2,1]
-	qui putexcel `letter'`rownum' = `misecon', `nformat'
-	
-	local ++rownum
-	}	
-	
-else if `numcats' == 1 & "`stat'" == "misvymean" {
-	
-	qui mi est: svy: mean `v' if `touse' `groupspec' `grpnum`k''
-	mat temp = r(table)
-
-	local mimeancon = temp[1,1]
-	qui putexcel `letter'`rownum' = `mimeancon', `nformat'
-	
-	local ++rownum
-	}
-
-else if `numcats' == 1 & "`stat'" == "misvysemean" {
-	
-	qui mi est: svy: mean `v' if `touse' `groupspec' `grpnum`k''
-	mat temp = r(table)
-
-	local misecon = temp[2,1]
-	qui putexcel `letter'`rownum' = `misecon', `nformat'
-	
-	local ++rownum
-	}	
-	
-	
-*********************	
-// For binary vars //
-*********************	
-
-else if `numcats' == 2 & "`stat'" == "mean" {
-	
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-	
-	*Calculate proportion (note: need this instead of tabstat in case
-	* binary var is not coded 0/1)
-	qui reg `y' i.`varname' if `touse' `groupspec' `grpnum`k''
-	qui estat sum
-	mat temp = r(stats)
-	
-	local propbin = temp[2,1]
-	qui putexcel `letter'`rownum' = `propbin', `nformat'
-	
-	local 	++rownum	
-	}
-
-else if `numcats' == 2 & "`stat'" == "n" {
-	
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-	
-	*Calculate n
-	qui tabstat `varname' if `touse' `groupspec' `grpnum`k'', stat("`stat'") save
-	mat temp = r(StatTotal)
-
-	local nbin = temp[1,1]
-	qui putexcel `letter'`rownum' = `nbin', `fformat'
-	
-	local 	++rownum	
-	}	
-	
-else if `numcats' == 2 & "`stat'" == "svymean" {
-	
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-	
-	qui svy: mean `varname' if `touse' `groupspec' `grpnum`k''
-	mat temp = r(table)
-
-	local spropbin = temp[1,1]
-	qui putexcel `letter'`rownum' = `spropbin', `nformat'
-	
-	local 	++rownum	
-	}	
-	
-else if `numcats' == 2 & "`stat'" == "mimean" {
-	
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-	
-	qui mi est: mean `varname' if `touse' `groupspec' `grpnum`k''
-	mat temp = r(table)
-
-	local mipropbin = temp[1,1]
-	qui putexcel `letter'`rownum' = `mipropbin', `nformat'
-	
-	local 	++rownum	
-	}	
-	
-else if `numcats' == 2 & "`stat'" == "misvymean" {
-	
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-	
-	qui mi est: svy: mean `varname' if `touse' `groupspec' `grpnum`k''
-	mat temp = r(table)
-
-	local mipropbin = temp[1,1]
-	qui putexcel `letter'`rownum' = `mipropbin', `nformat'
-	
-	local 	++rownum	
-	}	
-
-
-************************************	
-// For nominal (3+ category) vars //
-************************************
-	
-else if `numcats' >= 3 & "`stat'" == "mean" {
-
-	local ++ rownum		// new row so each category is below
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-	
-	*Calculate frequencies
-	qui tab `varname' `groupname' if `touse', matcell(freq)
-			
-	*Loop through all categories for frequencies / total n for group
-	forvalues i = 1/`numcats' {
-	
-	*Calculate total n for that group
-	qui tabstat `varname' if `touse' `groupspec' `grpnum`k'', stat(n) save
-	mat tempn = r(StatTotal)
-	local groupn = tempn[1,1]
-	
-	local freqnom = freq[`i',`k']
-	
-	local propcat = `freqnom' / `groupn'
-
-	if `freqnom' == 0 {
-		local propcat = "."
-		}
-	
-	qui putexcel `letter'`rownum' = `propcat', `nformat'
-	
-	local ++ rownum
-	}
-	}	
-
-else if `numcats' >= 3 & "`stat'" == "svymean" {
-	
-	local ++ rownum		// new row so each category is below
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-	
-	qui svy: tab `varname' `groupname' if `touse', col
-	mat freq = e(Prop)
-	
-	*Calculate column total
-	local coltot = 0
-	forvalues i = 1/`numcats' {
-		local coltot = freq[`i',`k'] + `coltot' 
-		}
-		
-	*Loop through all categories for svy proportions for group
-	forvalues i = 1/`numcats' {
-	
-	local spropnom = freq[`i',`k']
-	local svprop = `spropnom' / `coltot'
-	
-	if `spropnom' == 0 {
-		local svprop = "."
-		}
-	
-	qui putexcel `letter'`rownum' = `svprop', `nformat'
-	
-	local ++ rownum
-	}
-	}
-
-else if `numcats' >= 3 & "`stat'" == "mimean" {
-	
-	local ++ rownum		// new row so each category is below
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-	
-	qui mi est: prop `varname' if `touse' `groupspec' `grpnum`k''
-	mat freq = r(table)
-	
-	*Loop through all categories for mi est proportions for group
-	forvalues i = 1/`numcats' {
-	
-	local mipropnom = freq[`k',`i']
-	
-	if `mipropnom' == 0 {
-		local mipropnom = "."
-		}
-	
-	qui putexcel `letter'`rownum' = `mipropnom', `nformat'
-	
-	local ++ rownum
-	}
-	}
-
-else if `numcats' >= 3 & "`stat'" == "misvymean" {
-	
-	local ++ rownum		// new row so each category is below
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-	
-	qui mi est: svy: prop `varname' if `touse' `groupspec' `grpnum`k''
-	mat freq = r(table)
-	
-	*Loop through all categories for mi est proportions for group
-	forvalues i = 1/`numcats' {
-	
-	local mipropnom = freq[`k',`i']
-	
-	if `mipropnom' == 0 {
-		local mipropnom = "."
-		}
-	
-	qui putexcel `letter'`rownum' = `mipropnom', `nformat'
-	
-	local ++ rownum
-	}
-	}
-	
-else if `numcats' >= 3 & "`stat'" == "n" {
-
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-	
-	*Calculate n
-	qui tabstat `varname' if `touse' `groupspec' `grpnum`k'', stat("`stat'") save
-	mat temp = r(StatTotal)
-
-	local nnom = temp[1,1]
-	qui putexcel `letter'`rownum' = `nnom', `fformat'
-	
-	local ++ rownum
-	
-	*Loop to skip over each individual category rows
-	forvalues i = 1/`numcats' {
-		local ++ rownum
-	}
-	}
-	
-else if `numcats' >= 3 & "`stat'" == "freq" | "`stat'" == "count" {
-
-	local ++ rownum		// new row so each category is below
-	local varname = substr("`v'", 3, .)		// Strip the i. prefix
-	
-	*Calculate frequencies
-	qui tab `varname' `groupname' if `touse', matcell(freq)
-			
-	*Loop through all categories for frequencies / total n for group
-	forvalues i = 1/`numcats' {
-	
-	*Calculate total n for that group
-	qui tabstat `varname' if `touse' `groupspec' `grpnum`k'', stat(n) save
-	mat tempn = r(StatTotal)
-	local groupn = tempn[1,1]
-	
-	local freqnom = freq[`i',`k']
-	
-	if `freqnom' == 0 {
-		local freqnom = "."
-		}
-	
-	qui putexcel `letter'`rownum' = `freqnom', `fformat'
-	
-	local ++ rownum
-	}
-	}	
-
-else {
-	if `numcats' == 1 | `numcats' == 2 {
-		local ++rownum
-	}
-	else if `numcats' >= 3 {
-		local rownum = `rownum' + `numcats' + 1
-	}
-}
-}
-local rownum = `rownum' - `numrows'		// start back at first row
-di "." _cont	// add dot to output every time column is completed
-}
-}
-
-
-**************************************
-// Format and Title the Excel Table //
-**************************************
-
-*Grab the furthest right column letter
-if "`group'" == "" {
-	local rightcol : word `numstats' of `letters'
-	}
-
-else {
-	local rightnum = `numstats' * `numgroups'
-	local rightcol : word `rightnum' of `letters'
-	}	
-
-
-*Add a basic title at the top of the table; change name if specified
-if "`group'" == "" {
-	if "`title'" == "" {
-	qui putexcel B3:`rightcol'3 = "Table #: Descriptive Statistics (N = `N')",  ///
-				merge left border(bottom, `lineset') ///
-				font("`fonttype'", "`fsize'") bold
-	}
-
-	else {
-	local titletext = `" `title' "'
-	qui putexcel B3:`rightcol'3 = "`titletext'",  ///
-				merge left border(bottom, `lineset') ///
-				font("`fonttype'", "`fsize'") bold
-	}
-}
-	
-if "`group'" != "" {
-	if "`title'" == "" {
-	qui putexcel B2:`rightcol'2 = "Table #: Descriptive Statistics (N = `N')",  ///
-				merge left border(bottom, `lineset') ///
-				font("`fonttype'", "`fsize'") bold
-	}
-
-	else {
-	local titletext = `" `title' "'
-	qui putexcel B2:`rightcol'2 = "`titletext'",  ///
-				merge left border(bottom, `lineset') ///
-				font("`fonttype'", "`fsize'") bold
-	}
-}
-	
-*Add single line under stats column headings
-qui putexcel B4:`rightcol'4, border(bottom)
-
-*Add double-line formatting to bottom of the table		
-local 			bottom = `numrows' + 4
-qui putexcel 	B`bottom':`rightcol'`bottom', border(bottom, `lineset')
-
-*If group( ) specified, add group name labels above corresponding stats
-if "`noborder'" == "" {
-	local borderop = ", border(right, dotted)"
-	}
-
-else {
-	local borderop = ""
-	}
-	
-local leftnum 	= 1
-local rightnum 	= `numstats'
-	
-if "`group'" != "" {
-	qui levelsof `group', local(levels)
-	local lbe : value label `group'
-
-	foreach i of local levels {
-	
-	fvexpand i.`group'
-	local numgroups : word count `r(varlist)' 
-
-	local left 		: word `leftnum' of `letters'
-	local right 	: word `rightnum' of `letters'
-
-	local c`i' : label `lbe' `i'
-	qui putexcel `left'3:`right'3 = "`c`i''", ///
-		underline merge hcenter font("`fonttype'", "`fsize'") 
-
-	*Adding dotted right border between groups except for last group
-	if `i' != `numgroups' {
-		qui putexcel `right'3:`right'`bottom' `borderop'
-		}
-	
-	local leftnum = `leftnum' + `numstats'
-	local rightnum = `rightnum' + `numstats'
-	}
-}
-
-
-*Add footnotes to table
-local 		notestart = `bottom' + 1
-
-if "`notes'" != "" {
-	local notetext = `" `notes' "'
-	qui putexcel B`notestart':`rightcol'`notestart' = "`notetext'", ///
-			merge left txtwrap font("`fonttype'", "`notefsize'")
-	}
-
-
-*Display a note for where the table is saved
-di _newline(1)
-di in white "Descriptive statistics table has been saved in the folder:"
-pwd
-	
-end	
-
-	
+end
