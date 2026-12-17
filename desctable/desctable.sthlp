@@ -1,5 +1,5 @@
 {smcl}
-{* 2026-12-17 Trenton D Mize -- matches desctable v2.0.0}{...}
+{* 2026-12-17 Trenton D Mize -- matches desctable v2.0.1}{...}
 {title:Title}
 
 {p2colset 5 18 18 1}{...}

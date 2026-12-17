@@ -1,5 +1,12 @@
 # CHANGELOG -- desctable
 
+## v2.0.1 -- 17dec2026, dotted line in the heading row
+
+With `group()`, the dotted lines between the groups stopped below the group headings in 2.0.0. They now include
+the heading row, as in 1.0.5.
+
+Gate: `test_desctable_v06`.
+
 ## v2.0.0 -- 17dec2026, new engine; error fixes and new options
 
 The command was rewritten. Every statistic is calculated before the Excel file is touched, and the file is

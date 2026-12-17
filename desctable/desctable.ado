@@ -1,4 +1,4 @@
-*! desctable v2.0.0 Trenton Mize & Bianca Manago 2026-12-17 | history: CHANGELOG-desctable.md (repo)
+*! desctable v2.0.1 Trenton Mize & Bianca Manago 2026-12-17 | history: CHANGELOG-desctable.md (repo)
 
 capture program drop desctable
 program define desctable, rclass
@@ -531,7 +531,10 @@ void _desctable_write(string scalar Rname)
 		for (g=1; g<=ng; g++) {
 			c2 = 2 + g*ns
 			b.set_font_underline(3, (c2 - ns + 1, c2), "on")
-			if (g < ng & st_local("border") == "") b.set_right_border((3, bot), c2, "dotted")
+			if (g < ng & st_local("border") == "") {
+				b.set_right_border((4, bot), c2, "dotted")
+				b.set_right_border(3, (c2 - ns + 1, c2), "dotted")	// All cells: merging copies the first
+			}
 		}
 	}
 
